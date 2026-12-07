@@ -786,12 +786,17 @@ caret-color: transparent;
 position: fixed;
 top: 0;
 left: 0;
-width: 1.5px;
-border-radius: 1px;
+width: 2px;
+border-radius: 999px;
+background-color: #007aff;
 pointer-events: none;
 z-index: 1200;
 display: none;
 will-change: transform;
+}
+
+body.dark-mode .fake-caret {
+background-color: #429bff;
 }
 
 /* =========================
@@ -5838,7 +5843,7 @@ var mkRect = marker.getBoundingClientRect();
 var relLeft = mkRect.left - mRect.left;
 var relTop = mkRect.top - mRect.top;
 var fontSize = parseFloat(cs.fontSize) || 16;
-var caretH = Math.round(fontSize * 1.25);
+var caretH = Math.round(fontSize * 1.38);
 
 var x = taRect.left + relLeft - activeTa.scrollLeft;
 var y = taRect.top + relTop + (mkRect.height ? (mkRect.height - caretH) / 2 : 0) - activeTa.scrollTop;
@@ -5848,9 +5853,6 @@ hideCaret();
 return;
 }
 
-var shell = activeTa.closest('.swipe-card-shell');
-var isInside = !!(shell && shell.classList.contains('is-inside'));
-caretEl.style.backgroundColor = isInside ? 'var(--inside-text)' : 'var(--note-text-color)';
 caretEl.style.height = caretH + 'px';
 caretEl.style.transform = 'translate3d(' + Math.round(x) + 'px, ' + Math.round(y) + 'px, 0)';
 caretEl.style.display = 'block';
