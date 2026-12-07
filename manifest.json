@@ -1,6 +1,6 @@
 {
-  "name": "메모",
-  "short_name": "메모",
+  "name": “memo”,
+  "short_name": “memo”,
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
