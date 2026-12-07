@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>메모</title>
+<title>memo</title>
 <link rel="manifest" href="./manifest.json">
 <link rel="apple-touch-icon" href="./icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -12,7 +12,8 @@
 <meta name="theme-color" content="#fcfbf7">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Jua&family=Nanum+Myeongjo:wght@400;700&display=swap" rel="stylesheet">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Jua&family=Nanum+Myeongjo:wght@400;700&display=swap">
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Jua&family=Nanum+Myeongjo:wght@400;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root {
 --bg-color: #fcfbf7;
@@ -773,6 +774,24 @@ body.dark-mode.focus-mid-editor .swipe-card-shell.is-focus-active:not(.is-inside
 body.dark-mode.focus-mid-editor .swipe-card-shell.is-focus-active:not(.is-inside) .bottom-note-box {
 background-color: var(--focus-active-box-dark);
 border-color: var(--focus-active-border-dark);
+}
+
+/* 안 깜빡이는 가짜 입력 커서 */
+.mid-note-textarea,
+.bottom-note-textarea:not([readonly]) {
+caret-color: transparent;
+}
+
+.fake-caret {
+position: fixed;
+top: 0;
+left: 0;
+width: 1.5px;
+border-radius: 1px;
+pointer-events: none;
+z-index: 1200;
+display: none;
+will-change: transform;
 }
 
 /* =========================
@@ -5637,17 +5656,45 @@ movedAny = true;
 return movedAny;
 }
 
+function fastBootFromLocalStorage() {
+try {
+var lpRaw = localStorage.getItem('mn_fb_mn_local_prefs');
+if (lpRaw) localPrefs = Object.assign(localPrefs, JSON.parse(lpRaw));
+var adRaw = localStorage.getItem('mn_fb_mn_app_data');
+if (adRaw) {
+var parsedAd = JSON.parse(adRaw);
+if (parsedAd && Array.isArray(parsedAd.folders)) {
+appData.folders = parsedAd.folders;
+appData.deletedIds = parsedAd.deletedIds || {};
+appData.updatedAt = parsedAd.updatedAt || 0;
+}
+}
+var bgColRaw = localStorage.getItem('mn_fb_mn_bg_color');
+if (bgColRaw) savedBgColor = JSON.parse(bgColRaw);
+var bgClrRaw = localStorage.getItem('mn_fb_mn_bg_cleared');
+if (bgClrRaw) isBgCleared = (JSON.parse(bgClrRaw) === true);
+
+if (appData.folders.length > 0) {
+ensureActiveFolderExists();
+applyLocalPrefsToDOM();
+renderMemoPage();
+}
+} catch (e) {}
+}
+
 function initApp() {
+/* 1단계: localStorage 캐시로 첫 화면 즉시 표시 */
+fastBootFromLocalStorage();
+
+/* 2단계: IndexedDB 핵심 데이터 로드 (대용량 스냅샷 금고·배경 이미지는 제외) */
 Promise.all([
 idbGet('mn_device_id'),
 idbGet('mn_app_data'),
 idbGet('mn_local_prefs'),
 idbGet('mn_fb_settings'),
-idbGet('mn_bg_pattern'),
 idbGet('mn_bg_color'),
 idbGet('mn_bg_cleared'),
-idbGet('mn_sync_causal_meta'),
-idbGet('mn_snapshot_vault')
+idbGet('mn_sync_causal_meta')
 ]).then(function(res) {
 myDeviceId = res[0] || generateId('dev');
 if (!res[0]) idbSet('mn_device_id', myDeviceId);
@@ -5666,9 +5713,8 @@ if (res[3] && typeof res[3] === 'object') {
 fbSettings = Object.assign(fbSettings, res[3]);
 }
 
-savedBgPattern = res[4] || null;
-savedBgColor = res[5] || null;
-isBgCleared = (res[6] === true);
+savedBgColor = res[4] || null;
+isBgCleared = (res[5] === true);
 
 var fbChanged = false;
 if (!fbSettings.roomId) {
@@ -5681,22 +5727,18 @@ fbChanged = true;
 }
 if (fbChanged) persistFbSettings();
 
-if (res[7] && typeof res[7] === 'object') {
-mnFieldVectors = res[7].fieldVectors || {};
-mnFieldTimestamps = res[7].fieldTimestamps || {};
-mnSyncBaseValues = res[7].syncBaseValues || {};
-mnExplicitDeleteFlags = res[7].explicitDeleteFlags || {};
-mnLocalStateStore = res[7].localStateStore || {};
-if (res[7].highestKnownTimestamp) mnHighestKnownTimestamp = res[7].highestKnownTimestamp;
-}
-if (Array.isArray(res[8])) {
-mnSnapshotVault = res[8];
+if (res[6] && typeof res[6] === 'object') {
+mnFieldVectors = res[6].fieldVectors || {};
+mnFieldTimestamps = res[6].fieldTimestamps || {};
+mnSyncBaseValues = res[6].syncBaseValues || {};
+mnExplicitDeleteFlags = res[6].explicitDeleteFlags || {};
+mnLocalStateStore = res[6].localStateStore || {};
+if (res[6].highestKnownTimestamp) mnHighestKnownTimestamp = res[6].highestKnownTimestamp;
 }
 
 ensureActiveFolderExists();
 ensureInitialCausalState();
 
-/* 화면을 그리기 전에 이전 세션 상단 글상자 내용을 자동으로 하단으로 이동 */
 var flushed = autoFlushDraftsBeforeRender();
 if (flushed) {
 persistAppData(false);
@@ -5709,11 +5751,153 @@ syncFbInputsFromState();
 renderMemoPage();
 renderFoldersList();
 
+/* 3단계: 무거운 배경 이미지·백업 금고·Firebase 동기화는 화면 표시 후 백그라운드 처리 */
+setTimeout(function() {
+idbGet('mn_bg_pattern').then(function(bg) {
+if (bg) {
+savedBgPattern = bg;
+applySavedBodyBackground();
+}
+});
+idbGet('mn_snapshot_vault').then(function(v) {
+if (Array.isArray(v)) mnSnapshotVault = v;
+});
+}, 150);
+
 setTimeout(function() {
 connectFirebaseSync();
-}, 250);
+}, 1000);
 });
 }
+
+/* 안 깜빡이는 가짜 입력 커서 추적 */
+(function initStaticFakeCaret() {
+var caretEl = document.createElement('div');
+caretEl.className = 'fake-caret';
+document.body.appendChild(caretEl);
+
+var mirrorEl = document.createElement('div');
+mirrorEl.setAttribute('aria-hidden', 'true');
+mirrorEl.style.position = 'fixed';
+mirrorEl.style.top = '-9999px';
+mirrorEl.style.left = '-9999px';
+mirrorEl.style.visibility = 'hidden';
+mirrorEl.style.pointerEvents = 'none';
+mirrorEl.style.whiteSpace = 'pre-wrap';
+mirrorEl.style.wordWrap = 'break-word';
+mirrorEl.style.overflowWrap = 'break-word';
+document.body.appendChild(mirrorEl);
+
+var MIRROR_PROPS = [
+'boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',
+'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'letterSpacing',
+'lineHeight', 'textTransform', 'textIndent', 'wordBreak', 'overflowWrap', 'whiteSpace'
+];
+
+var activeTa = null;
+var rafId = null;
+
+function isTargetTextarea(el) {
+return !!(el && !el.readOnly && el.classList &&
+(el.classList.contains('mid-note-textarea') || el.classList.contains('bottom-note-textarea')));
+}
+
+function hideCaret() {
+caretEl.style.display = 'none';
+}
+
+function updateCaretNow() {
+rafId = null;
+if (!activeTa || document.activeElement !== activeTa || !document.body.contains(activeTa)) {
+hideCaret();
+return;
+}
+if (activeTa.selectionStart !== activeTa.selectionEnd) {
+hideCaret();
+return;
+}
+
+var cs = window.getComputedStyle(activeTa);
+for (var i = 0; i < MIRROR_PROPS.length; i++) {
+var p = MIRROR_PROPS[i];
+mirrorEl.style[p] = cs[p];
+}
+mirrorEl.style.width = activeTa.clientWidth + 'px';
+
+var pos = activeTa.selectionStart || 0;
+mirrorEl.textContent = activeTa.value.slice(0, pos);
+var marker = document.createElement('span');
+marker.textContent = '\u200b';
+mirrorEl.appendChild(marker);
+
+var taRect = activeTa.getBoundingClientRect();
+var mRect = mirrorEl.getBoundingClientRect();
+var mkRect = marker.getBoundingClientRect();
+
+var relLeft = mkRect.left - mRect.left;
+var relTop = mkRect.top - mRect.top;
+var fontSize = parseFloat(cs.fontSize) || 16;
+var caretH = Math.round(fontSize * 1.25);
+
+var x = taRect.left + relLeft - activeTa.scrollLeft;
+var y = taRect.top + relTop + (mkRect.height ? (mkRect.height - caretH) / 2 : 0) - activeTa.scrollTop;
+
+if (y + caretH < taRect.top || y > taRect.bottom || x < taRect.left - 2 || x > taRect.right + 2) {
+hideCaret();
+return;
+}
+
+var shell = activeTa.closest('.swipe-card-shell');
+var isInside = !!(shell && shell.classList.contains('is-inside'));
+caretEl.style.backgroundColor = isInside ? 'var(--inside-text)' : 'var(--note-text-color)';
+caretEl.style.height = caretH + 'px';
+caretEl.style.transform = 'translate3d(' + Math.round(x) + 'px, ' + Math.round(y) + 'px, 0)';
+caretEl.style.display = 'block';
+}
+
+function scheduleCaretUpdate() {
+if (rafId) return;
+rafId = requestAnimationFrame(updateCaretNow);
+}
+
+document.addEventListener('focusin', function(e) {
+if (isTargetTextarea(e.target)) {
+activeTa = e.target;
+scheduleCaretUpdate();
+} else {
+activeTa = null;
+hideCaret();
+}
+});
+
+document.addEventListener('focusout', function() {
+activeTa = null;
+hideCaret();
+});
+
+['input', 'keydown', 'keyup', 'click', 'mouseup', 'touchend', 'compositionupdate', 'compositionend'].forEach(function(ev) {
+document.addEventListener(ev, function(e) {
+if (activeTa && (e.target === activeTa || ev === 'mouseup' || ev === 'touchend')) {
+scheduleCaretUpdate();
+}
+}, true);
+});
+
+document.addEventListener('selectionchange', function() {
+if (activeTa && document.activeElement === activeTa) {
+scheduleCaretUpdate();
+}
+});
+
+document.addEventListener('scroll', function() {
+if (activeTa) scheduleCaretUpdate();
+}, true);
+
+window.addEventListener('resize', function() {
+if (activeTa) scheduleCaretUpdate();
+});
+})();
 
 if (document.readyState === 'loading') {
 document.addEventListener('DOMContentLoaded', initApp);
@@ -5729,3 +5913,4 @@ navigator.serviceWorker.register('./sw.js').catch(function() {});
 </script>
 </body>
 </html>
+
