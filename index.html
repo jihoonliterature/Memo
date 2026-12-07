@@ -637,6 +637,7 @@ border-color: var(--inside-border);
 }
 
 .bottom-note-grow-wrap {
+position: relative;
 display: grid;
 grid-template-columns: minmax(0, 1fr);
 width: 100%;
@@ -783,14 +784,14 @@ caret-color: transparent;
 }
 
 .fake-caret {
-position: fixed;
+position: absolute;
 top: 0;
 left: 0;
 width: 2px;
 border-radius: 999px;
 background-color: #007aff;
 pointer-events: none;
-z-index: 1200;
+z-index: 10;
 display: none;
 will-change: transform;
 }
@@ -5836,7 +5837,6 @@ var marker = document.createElement('span');
 marker.textContent = '\u200b';
 mirrorEl.appendChild(marker);
 
-var taRect = activeTa.getBoundingClientRect();
 var mRect = mirrorEl.getBoundingClientRect();
 var mkRect = marker.getBoundingClientRect();
 
@@ -5845,13 +5845,21 @@ var relTop = mkRect.top - mRect.top;
 var fontSize = parseFloat(cs.fontSize) || 16;
 var caretH = Math.round(fontSize * 1.38);
 
-var x = taRect.left + relLeft - activeTa.scrollLeft;
-var y = taRect.top + relTop + (mkRect.height ? (mkRect.height - caretH) / 2 : 0) - activeTa.scrollTop;
+var innerX = relLeft - activeTa.scrollLeft;
+var innerY = relTop + (mkRect.height ? (mkRect.height - caretH) / 2 : 0) - activeTa.scrollTop;
 
-if (y + caretH < taRect.top || y > taRect.bottom || x < taRect.left - 2 || x > taRect.right + 2) {
+if (innerY + caretH < 0 || innerY > activeTa.clientHeight || innerX < -2 || innerX > activeTa.clientWidth + 2) {
 hideCaret();
 return;
 }
+
+var parentEl = activeTa.parentElement;
+if (parentEl && caretEl.parentElement !== parentEl) {
+parentEl.appendChild(caretEl);
+}
+
+var x = activeTa.offsetLeft + innerX;
+var y = activeTa.offsetTop + innerY;
 
 caretEl.style.height = caretH + 'px';
 caretEl.style.transform = 'translate3d(' + Math.round(x) + 'px, ' + Math.round(y) + 'px, 0)';
