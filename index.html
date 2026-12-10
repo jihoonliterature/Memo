@@ -2604,7 +2604,13 @@ var midSwitchBtn = document.getElementById('mid-switch-btn');
 var SWIPE_REVEAL_W = 96;
 
 function autoResizeTextarea(el) {
-if (!el || el.clientWidth === 0) return;
+if (!el) return;
+if (!el.value) {
+el.style.height = '';
+if (el.scrollTop !== 0) el.scrollTop = 0;
+return;
+}
+if (el.clientWidth === 0) return;
 var wrap = el.parentElement;
 var scrollBox = el.closest ? el.closest('.view-layer') : null;
 var prevScroll = scrollBox ? scrollBox.scrollTop : null;
@@ -3347,6 +3353,7 @@ var frontTxt = (folder.draft || '').trim() ? (folder.draft || '').replace(/^(?:[
 var inTxt = (folder.draftInside || '').trim() ? (folder.draftInside || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
 if (!frontTxt && !inTxt) {
 if ((folder.draft || '') !== '' || (folder.draftInside || '') !== '' || (midEditorEl.value || '') !== '') {
+if (document.activeElement === midEditorEl) midEditorEl.blur();
 folder.draft = '';
 folder.draftInside = '';
 midEditorEl.value = '';
@@ -5277,7 +5284,7 @@ var mergedVC = mergeVC(lVC, rVC);
 var localExplicitEmpty = !!mnExplicitDeleteFlags[key];
 
 if (l === r) {
-var chosenSame = rTime >= lTime ? rRaw : lRaw;
+var chosenSame = (l === '') ? '' : (rTime >= lTime ? rRaw : lRaw);
 mnSyncBaseValues[key] = chosenSame;
 mnFieldVectors[key] = mergedVC;
 return { value: chosenSame, vc: mergedVC, isCombined: false, deferred: false };
@@ -6744,6 +6751,7 @@ navigator.serviceWorker.register('./sw.js').catch(function() {});
 </script>
 </body>
 </html>
+
 
 
 
