@@ -1,4 +1,4 @@
-const CACHE_NAME = 'memo-note-cache-v1.9’;
+const CACHE_NAME = 'memo-note-cache-v2,0';
 
 const CORE_ASSETS = [
   './',
@@ -17,7 +17,12 @@ const OPTIONAL_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      await cache.addAll(CORE_ASSETS);
+      await Promise.all(
+        CORE_ASSETS.map(async (url) => {
+          const res = await fetch(new Request(url, { cache: 'reload' }));
+          if (res && res.ok) await cache.put(url, res);
+        })
+      );
       await Promise.all(
         OPTIONAL_ASSETS.map(async (url) => {
           try {
