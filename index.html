@@ -106,6 +106,7 @@ height: 100%;
 height: 100vh;
 height: 100dvh;
 overflow: hidden;
+overscroll-behavior: none;
 -webkit-text-size-adjust: 100%;
 }
 
@@ -114,8 +115,22 @@ background-color: var(--bg-color);
 color: var(--text-color);
 font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", Roboto, sans-serif;
 line-height: 1.45;
-background-position: top left;
 transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.fixed-bg-layer {
+position: fixed;
+top: 0;
+left: 0;
+right: 0;
+bottom: 0;
+width: 100%;
+height: 100%;
+z-index: 0;
+pointer-events: none;
+background-color: var(--bg-color);
+background-position: top left;
+transition: background-color 0.25s ease;
 }
 
 button, input, textarea, select {
@@ -142,6 +157,7 @@ right: 0;
 bottom: 0;
 width: 100%;
 height: 100%;
+z-index: 1;
 overflow: hidden;
 background: transparent;
 }
@@ -156,6 +172,7 @@ width: 100%;
 height: 100%;
 overflow-y: auto;
 overflow-x: hidden;
+overscroll-behavior-y: contain;
 -webkit-overflow-scrolling: touch;
 padding: 12px;
 padding-top: max(14px, env(safe-area-inset-top));
@@ -544,17 +561,8 @@ transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1) !important;
 transition: none !important;
 }
 
-/* 상단 에디터 패널 (내용이 넘치면 자동 세로 확장) */
-.mid-editor-shell {
-height: auto;
-min-height: max(260px, 52vh);
-min-height: max(260px, 52dvh);
-}
-
+/* 상단 에디터 패널 (기본 최소 높이 + 입력 시 자동 세로 확장) */
 .mid-editor-panel {
-height: auto;
-min-height: max(260px, 52vh);
-min-height: max(260px, 52dvh);
 background-color: var(--note-panel-bg);
 border: 2.5px solid var(--border-color);
 border-radius: 6px;
@@ -576,18 +584,18 @@ border-color: var(--inside-border);
 
 .mid-note-grow-wrap {
 position: relative;
-flex: 1;
-display: grid;
-grid-template-columns: minmax(0, 1fr);
 width: 100%;
 }
 
-.mid-note-mirror,
+.mid-note-mirror {
+display: none;
+}
+
 .mid-note-textarea {
-grid-area: 1 / 1 / 2 / 2;
 width: 100%;
-min-width: 0;
-min-height: 0;
+min-height: max(224px, calc(52vh - 36px));
+min-height: max(224px, calc(52dvh - 36px));
+display: block;
 margin: 0;
 padding: 0;
 border: none;
@@ -599,20 +607,6 @@ word-break: break-word;
 overflow-wrap: break-word;
 white-space: pre-wrap;
 box-sizing: border-box;
-}
-
-.mid-note-mirror {
-visibility: hidden;
-pointer-events: none;
-min-height: 2em;
-user-select: none;
--webkit-user-select: none;
-}
-
-.mid-note-textarea {
-align-self: stretch;
-height: 100%;
-display: block;
 background: transparent;
 outline: none;
 resize: none;
@@ -704,17 +698,17 @@ border-color: var(--inside-border);
 
 .bottom-note-grow-wrap {
 position: relative;
-display: grid;
-grid-template-columns: minmax(0, 1fr);
 width: 100%;
 }
 
-.bottom-note-mirror,
+.bottom-note-mirror {
+display: none;
+}
+
 .bottom-note-textarea {
-grid-area: 1 / 1 / 2 / 2;
 width: 100%;
-min-width: 0;
-min-height: 0;
+min-height: 2em;
+display: block;
 margin: 0;
 padding: 0;
 border: none;
@@ -726,20 +720,6 @@ word-break: break-word;
 overflow-wrap: break-word;
 white-space: pre-wrap;
 box-sizing: border-box;
-}
-
-.bottom-note-mirror {
-visibility: hidden;
-pointer-events: none;
-min-height: 2em;
-user-select: none;
--webkit-user-select: none;
-}
-
-.bottom-note-textarea {
-align-self: stretch;
-height: 100%;
-display: block;
 background: transparent;
 outline: none;
 resize: none;
@@ -1557,15 +1537,13 @@ font-size: 0.78rem;
 display: none;
 }
 
-.mid-editor-shell,
-.mid-editor-panel {
-height: auto;
-min-height: max(210px, 46vh);
-min-height: max(210px, 46dvh);
-}
-
 .mid-editor-panel {
 padding: 0.8rem 0.9rem;
+}
+
+.mid-note-textarea {
+min-height: max(180px, calc(46vh - 32px));
+min-height: max(180px, calc(46dvh - 32px));
 }
 
 .bottom-note-box {
@@ -1595,6 +1573,8 @@ font-size: 0.94rem;
 </style>
 </head>
 <body>
+
+<div id="fixed-bg-layer" class="fixed-bg-layer" aria-hidden="true"></div>
 
 <div class="views-viewport">
 
@@ -2624,14 +2604,26 @@ var midSwitchBtn = document.getElementById('mid-switch-btn');
 var SWIPE_REVEAL_W = 96;
 
 function autoResizeTextarea(el) {
-if (!el) return;
-var prev = el.previousElementSibling;
-if (prev && prev.classList && (prev.classList.contains('bottom-note-mirror') || prev.classList.contains('mid-note-mirror'))) {
-prev.textContent = (el.value || '') + '\u200b';
-return;
+if (!el || el.clientWidth === 0) return;
+var wrap = el.parentElement;
+var scrollBox = el.closest ? el.closest('.view-layer') : null;
+var prevScroll = scrollBox ? scrollBox.scrollTop : null;
+var prevWrapH = wrap ? wrap.offsetHeight : 0;
+
+if (wrap && prevWrapH > 0) {
+wrap.style.minHeight = prevWrapH + 'px';
 }
-el.style.height = 'auto';
+el.style.height = '0px';
 el.style.height = Math.max(28, el.scrollHeight) + 'px';
+if (wrap) {
+wrap.style.minHeight = '';
+}
+if (el.scrollTop !== 0) {
+el.scrollTop = 0;
+}
+if (scrollBox && prevScroll !== null && scrollBox.scrollTop !== prevScroll) {
+scrollBox.scrollTop = prevScroll;
+}
 }
 
 function resizeAllBottomBoxes() {
@@ -3408,21 +3400,36 @@ var firstIdx = -1;
 var frontParts = [];
 var insideParts = [];
 var selectedMap = {};
+var hasFront = false;
+var allFrontCrossed = true;
+var hasInside = false;
+var allInsideCrossed = true;
 
 folder.blocks.forEach(function(blk, idx) {
 if (selectedMergeBlockIds.indexOf(blk.id) !== -1) {
 if (firstIdx === -1) firstIdx = idx;
 selectedMap[blk.id] = true;
-if (blk.text && blk.text.trim() !== '') frontParts.push(blk.text.trim());
-if (blk.insideText && blk.insideText.trim() !== '') insideParts.push(blk.insideText.trim());
+if (blk.text && blk.text.trim() !== '') {
+frontParts.push(blk.text.trim());
+hasFront = true;
+if (!blk.crossed) allFrontCrossed = false;
+}
+if (blk.insideText && blk.insideText.trim() !== '') {
+insideParts.push(blk.insideText.trim());
+hasInside = true;
+if (!blk.insideCrossed) allInsideCrossed = false;
+}
 delete blockSideState[blk.id];
 }
 });
+saveSidePrefs();
 
 var mergedBlock = {
 id: generateId('blk'),
 text: frontParts.join('\n\n'),
-insideText: insideParts.join('\n\n')
+insideText: insideParts.join('\n\n'),
+crossed: hasFront && allFrontCrossed,
+insideCrossed: hasInside && allInsideCrossed
 };
 
 var nextBlocks = [];
@@ -3602,6 +3609,18 @@ midEditorEl.value = '';
 autoResizeTextarea(midEditorEl);
 curFolder.updatedAt = now;
 targetFolder.updatedAt = now;
+persistAppData(true);
+renderMemoPage();
+} else if (targetFolderId === TRASH_FOLDER_ID && (curFolder.draftCrossed || curFolder.draftInsideCrossed)) {
+curFolder.draft = '';
+curFolder.draftInside = '';
+curFolder.draftCrossed = false;
+curFolder.draftInsideCrossed = false;
+midEditorIsInside = false;
+saveSidePrefs();
+midEditorEl.value = '';
+autoResizeTextarea(midEditorEl);
+curFolder.updatedAt = now;
 persistAppData(true);
 renderMemoPage();
 }
@@ -3806,6 +3825,7 @@ selectedTrashBlockIds.forEach(function(id) {
 selMap[id] = true;
 delete blockSideState[id];
 });
+saveSidePrefs();
 trashFolder.blocks = trashFolder.blocks.filter(function(blk) { return !selMap[blk.id]; });
 trashFolder.updatedAt = Date.now();
 exitTrashActionMode(false);
@@ -3922,6 +3942,7 @@ if (handle.releasePointerCapture && e.pointerId !== undefined) {
 try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
 }
 persistLocalPrefs();
+applyNoteBoxWidth();
 resizeAllBottomBoxes();
 }
 
@@ -3932,7 +3953,7 @@ handle.addEventListener('dblclick', function(e) {
 e.preventDefault();
 e.stopPropagation();
 localPrefs.noteBoxWidth = DEFAULT_NOTE_BOX_WIDTH;
-layoutEl.style.setProperty('--mid-editor-width', DEFAULT_NOTE_BOX_WIDTH + 'px');
+applyNoteBoxWidth();
 persistLocalPrefs();
 resizeAllBottomBoxes();
 });
@@ -3941,6 +3962,9 @@ resizeAllBottomBoxes();
 })();
 
 window.addEventListener('resize', resizeAllBottomBoxes);
+if (document.fonts && document.fonts.ready) {
+document.fonts.ready.then(resizeAllBottomBoxes);
+}
 
 document.addEventListener('click', function(e) {
 var tgt = (e.target && e.target.closest) ? e.target : null;
@@ -3982,7 +4006,7 @@ function cleanupEmptyEditingFolder() {
 if (!editingFolderId) return;
 var prevFolder = getFolderById(editingFolderId);
 var curTitle = (editingTitleDraft !== null) ? editingTitleDraft.trim() : (prevFolder ? (prevFolder.title || '').trim() : '');
-if (prevFolder && appData.folders.length > 1 && !curTitle && !hasFolderMemo(prevFolder) && (!prevFolder.title || !prevFolder.title.trim())) {
+if (prevFolder && getNormalFolders().length > 1 && !curTitle && !hasFolderMemo(prevFolder) && (!prevFolder.title || !prevFolder.title.trim())) {
 appData.deletedIds[prevFolder.id] = Date.now();
 appData.folders = appData.folders.filter(function(f) { return f.id !== prevFolder.id; });
 if (activeFolderId === prevFolder.id) ensureActiveFolderExists();
@@ -4071,7 +4095,7 @@ if (folder) {
 var nextTitle = (editingTitleDraft !== null) ? editingTitleDraft.trim() : (folder.title || '').trim();
 var isPartOfMerge = isListMergeMode && listMergeSelectedIds.length >= 2 && listMergeSelectedIds.indexOf(folder.id) !== -1;
 
-if (!isPartOfMerge && appData.folders.length > 1 && !nextTitle && !hasFolderMemo(folder) && (!folder.title || !folder.title.trim())) {
+if (!isPartOfMerge && getNormalFolders().length > 1 && !nextTitle && !hasFolderMemo(folder) && (!folder.title || !folder.title.trim())) {
 appData.deletedIds[folder.id] = Date.now();
 appData.folders = appData.folders.filter(function(f) { return f.id !== folder.id; });
 if (activeFolderId === folder.id) ensureActiveFolderExists();
@@ -4442,17 +4466,23 @@ callback(localPrefs.darkMode ? 30 : 245);
 }
 }
 
+function getBgTargetEl() {
+return document.getElementById('fixed-bg-layer') || document.body;
+}
+
 function applyBackgroundPattern(dataUrl) {
-document.body.style.backgroundImage = "url('" + encodeURI(dataUrl) + "')";
-document.body.style.backgroundRepeat = 'repeat';
-document.body.style.backgroundSize = 'auto';
-document.body.style.backgroundPosition = 'top left';
-document.body.style.backgroundAttachment = 'scroll';
+var bgEl = getBgTargetEl();
+bgEl.style.backgroundImage = "url('" + encodeURI(dataUrl) + "')";
+bgEl.style.backgroundRepeat = 'repeat';
+bgEl.style.backgroundSize = 'auto';
+bgEl.style.backgroundPosition = 'top left';
 }
 
 function applySavedBodyBackground() {
+var bgEl = getBgTargetEl();
 if (savedBgColor) {
-document.body.style.backgroundImage = 'none';
+bgEl.style.backgroundImage = 'none';
+bgEl.style.backgroundColor = savedBgColor;
 document.body.style.backgroundColor = savedBgColor;
 var bgColorEl = document.getElementById('bg-color-input');
 if (bgColorEl) bgColorEl.value = savedBgColor;
@@ -4471,7 +4501,8 @@ autoBgIsDark = (lum < 138);
 applyTitleStyles();
 });
 } else {
-document.body.style.backgroundImage = 'none';
+bgEl.style.backgroundImage = 'none';
+bgEl.style.backgroundColor = localPrefs.darkMode ? '#181818' : 'var(--bg-color)';
 document.body.style.backgroundColor = localPrefs.darkMode ? '#181818' : 'var(--bg-color)';
 autoBgIsDark = !!localPrefs.darkMode;
 applyTitleStyles();
@@ -6544,8 +6575,7 @@ caretEl.style.display = 'none';
 }
 
 function adjustTypewriterViewport(ta, innerY, caretH) {
-var scrollBox = document.getElementById('page-memo');
-if (!scrollBox || currentPage !== 'memo') return;
+if (currentPage !== 'memo') return;
 var vv = window.visualViewport;
 var vvTop = vv ? vv.offsetTop : 0;
 var vvHeight = vv ? vv.height : window.innerHeight;
@@ -6553,7 +6583,9 @@ var taRect = ta.getBoundingClientRect();
 var caretTopVP = taRect.top + innerY;
 var caretBottomVP = caretTopVP + caretH;
 
-/* 입력 지점이 가시 화면(키보드 위) 중앙선 아래로 내려가면 종이를 위로 밀어 올림 */
+/* 상단·하단 모두 배경은 고정하고 페이지 내 글만 타자기 스크롤 */
+var scrollBox = document.getElementById('page-memo');
+if (!scrollBox) return;
 var anchorY = vvTop + Math.round(vvHeight * 0.48);
 var topMargin = vvTop + 68;
 
@@ -6576,6 +6608,10 @@ return;
 if (activeTa.selectionStart !== activeTa.selectionEnd) {
 hideCaret();
 return;
+}
+
+if (activeTa.scrollTop !== 0) {
+activeTa.scrollTop = 0;
 }
 
 var cs = window.getComputedStyle(activeTa);
@@ -6604,6 +6640,7 @@ var innerY = relTop + (mkRect.height ? (mkRect.height - caretH) / 2 : 0) - activ
 
 if (doScroll) {
 adjustTypewriterViewport(activeTa, innerY, caretH);
+innerY = relTop + (mkRect.height ? (mkRect.height - caretH) / 2 : 0) - activeTa.scrollTop;
 }
 
 if (innerY + caretH < 0 || innerY > activeTa.clientHeight || innerX < -2 || innerX > activeTa.clientWidth + 2) {
@@ -6691,5 +6728,8 @@ navigator.serviceWorker.register('./sw.js').catch(function() {});
 </script>
 </body>
 </html>
+
+
+
 
 
