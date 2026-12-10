@@ -3343,9 +3343,20 @@ if (!folder) return;
 if (midEditorIsInside) folder.draftInside = midEditorEl.value;
 else folder.draft = midEditorEl.value;
 
-var frontTxt = (folder.draft || '').replace(/^\n+|\n+$/g, '');
-var inTxt = (folder.draftInside || '').replace(/^\n+|\n+$/g, '');
-if (!frontTxt.trim() && !inTxt.trim()) return;
+var frontTxt = (folder.draft || '').trim() ? (folder.draft || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
+var inTxt = (folder.draftInside || '').trim() ? (folder.draftInside || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
+if (!frontTxt && !inTxt) {
+if ((folder.draft || '') !== '' || (folder.draftInside || '') !== '' || (midEditorEl.value || '') !== '') {
+folder.draft = '';
+folder.draftInside = '';
+midEditorEl.value = '';
+autoResizeTextarea(midEditorEl);
+updateMidShellVisuals(folder);
+folder.updatedAt = Date.now();
+persistAppData(true);
+}
+return;
+}
 
 if (!Array.isArray(folder.blocks)) folder.blocks = [];
 var newBlkId = generateId('blk');
@@ -3587,9 +3598,9 @@ return;
 if (!Array.isArray(targetFolder.blocks)) targetFolder.blocks = [];
 
 if (switchSource.type === 'top') {
-var frontTxt = (curFolder.draft || '').replace(/^\n+|\n+$/g, '');
-var inTxt = (curFolder.draftInside || '').replace(/^\n+|\n+$/g, '');
-if (frontTxt.trim() || inTxt.trim()) {
+var frontTxt = (curFolder.draft || '').trim() ? (curFolder.draft || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
+var inTxt = (curFolder.draftInside || '').trim() ? (curFolder.draftInside || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
+if (frontTxt || inTxt) {
 var movedTopId = generateId('blk');
 if (midEditorIsInside) blockSideState[movedTopId] = true;
 targetFolder.blocks.push({
@@ -3611,7 +3622,7 @@ curFolder.updatedAt = now;
 targetFolder.updatedAt = now;
 persistAppData(true);
 renderMemoPage();
-} else if (targetFolderId === TRASH_FOLDER_ID && (curFolder.draftCrossed || curFolder.draftInsideCrossed)) {
+} else if (targetFolderId === TRASH_FOLDER_ID && (curFolder.draftCrossed || curFolder.draftInsideCrossed || (curFolder.draft || '') !== '' || (curFolder.draftInside || '') !== '')) {
 curFolder.draft = '';
 curFolder.draftInside = '';
 curFolder.draftCrossed = false;
@@ -6370,9 +6381,9 @@ var movedAny = false;
 var sideChanged = false;
 var now = Date.now();
 (appData.folders || []).forEach(function(folder) {
-var frontTxt = (folder.draft || '').replace(/^\n+|\n+$/g, '');
-var inTxt = (folder.draftInside || '').replace(/^\n+|\n+$/g, '');
-if (frontTxt.trim() !== '' || inTxt.trim() !== '') {
+var frontTxt = (folder.draft || '').trim() ? (folder.draft || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
+var inTxt = (folder.draftInside || '').trim() ? (folder.draftInside || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
+if (frontTxt !== '' || inTxt !== '') {
 if (!Array.isArray(folder.blocks)) folder.blocks = [];
 var detId = makeAutoFlushBlockId(folder.id, frontTxt, inTxt);
 var alreadyExists = folder.blocks.some(function(b) {
@@ -6401,6 +6412,11 @@ folder.draft = '';
 folder.draftInside = '';
 folder.draftCrossed = false;
 folder.draftInsideCrossed = false;
+folder.updatedAt = now;
+movedAny = true;
+} else if ((folder.draft && folder.draft !== '') || (folder.draftInside && folder.draftInside !== '')) {
+folder.draft = '';
+folder.draftInside = '';
 folder.updatedAt = now;
 movedAny = true;
 }
