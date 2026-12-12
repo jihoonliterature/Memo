@@ -54,6 +54,14 @@
 --merge-candidate-border: #93c5fd;
 --merge-selected-border: #1d4ed8;
 --merge-selected-glow: rgba(29, 78, 216, 0.16);
+
+/* 형광펜 1~6번 색상 (라이트) */
+--hl-1: #ffd1a4;
+--hl-2: #fff3a3;
+--hl-3: #c5edd1;
+--hl-4: #c3e2ff;
+--hl-5: #fcd0e8;
+--hl-6: #e4d3ff;
 }
 
 body.dark-mode {
@@ -91,6 +99,14 @@ body.dark-mode {
 --merge-candidate-border: rgba(96, 165, 250, 0.5);
 --merge-selected-border: #3b82f6;
 --merge-selected-glow: rgba(59, 130, 246, 0.28);
+
+/* 형광펜 1~6번 색상 (다크) */
+--hl-1: #6e4112;
+--hl-2: #695e10;
+--hl-3: #1e592f;
+--hl-4: #1d466e;
+--hl-5: #66264a;
+--hl-6: #462863;
 }
 
 * {
@@ -369,12 +385,211 @@ padding: 0.4rem 0.6rem 2rem 0.6rem;
 .note-top-row {
 display: flex;
 align-items: center;
-justify-content: flex-end;
+justify-content: space-between;
 gap: 0.55rem;
 width: var(--mid-editor-width, 100%);
 max-width: 100%;
 margin: 0 auto;
 position: relative;
+z-index: 30;
+}
+
+.note-top-right {
+display: flex;
+align-items: center;
+gap: 0.55rem;
+margin-left: auto;
+flex-shrink: 0;
+}
+
+/* 왼쪽 상단 형광펜 팔레트 (배경은 클릭 불가, 버튼만 클릭) */
+.hl-pill-wrap {
+height: 42px;
+padding: 0 0.85rem;
+border-radius: 999px;
+border: 1px solid var(--border-color);
+background-color: var(--panel-bg);
+display: inline-flex;
+align-items: center;
+gap: 8px;
+position: relative;
+flex-shrink: 0;
+user-select: none;
+-webkit-user-select: none;
+cursor: default;
+transition: background-color 0.22s ease, border-color 0.22s ease;
+}
+
+body.focus-mid-editor .hl-pill-wrap {
+background-color: var(--focus-dim-panel);
+border-color: var(--focus-dim-border);
+}
+
+.hl-color-box {
+width: 18px;
+height: 18px;
+border-radius: 3px;
+cursor: pointer;
+border: 1px solid var(--border-color);
+transition: transform 0.15s, border-color 0.15s;
+position: relative;
+flex-shrink: 0;
+}
+
+.hl-color-box:hover { transform: scale(1.15); }
+.hl-color-box.selected { border: 2px solid var(--text-color); transform: scale(1.15); }
+
+.hl-color-box::after {
+content: attr(data-label);
+position: absolute;
+top: 100%;
+left: 50%;
+transform: translateX(-50%);
+margin-top: 8px;
+background-color: var(--text-color);
+color: var(--bg-color);
+font-family: var(--note-font-family);
+font-size: 0.72rem;
+padding: 0.2rem 0.5rem;
+border-radius: 3px;
+white-space: nowrap;
+pointer-events: none;
+opacity: 0;
+visibility: hidden;
+transition: opacity 0.2s;
+z-index: 40;
+box-shadow: 0 2px 5px rgba(0,0,0,0.15);
+}
+
+.hl-color-box:hover::after { opacity: 1; visibility: visible; }
+
+.hl-box-1 { background-color: var(--hl-1); }
+.hl-box-2 { background-color: var(--hl-2); }
+.hl-box-3 { background-color: var(--hl-3); }
+.hl-box-4 { background-color: var(--hl-4); }
+.hl-box-5 { background-color: var(--hl-5); }
+.hl-box-6 { background-color: var(--hl-6); }
+
+/* 형광펜 이름 수정 팝업 */
+.hl-name-modal {
+position: absolute;
+display: none;
+top: calc(100% + 8px);
+left: 0;
+background-color: var(--card-bg);
+border: 1px solid var(--border-color);
+border-radius: 8px;
+padding: 0.8rem;
+box-shadow: 0 6px 18px rgba(0,0,0,0.18);
+z-index: 200;
+width: 220px;
+}
+
+.hl-name-modal label {
+display: block;
+font-size: 0.75rem;
+color: var(--sub-text);
+margin-bottom: 0.4rem;
+}
+
+.hl-name-modal input {
+width: 100%;
+padding: 0.35rem 0.5rem;
+border: 1px solid var(--input-border);
+background-color: var(--input-bg);
+color: var(--text-color);
+font-family: var(--note-font-family);
+font-size: 0.85rem;
+border-radius: 4px;
+margin-bottom: 0.6rem;
+outline: none;
+}
+
+.hl-name-modal input:focus { border-color: var(--accent-color); }
+
+.hl-name-buttons {
+display: flex;
+justify-content: flex-end;
+gap: 0.4rem;
+}
+
+/* 형광펜 삭제 팝업 */
+#hl-delete-popup {
+position: fixed;
+display: none;
+background-color: var(--text-color);
+color: var(--bg-color);
+font-size: 0.75rem;
+font-family: var(--note-font-family);
+padding: 0.25rem 0.55rem;
+border-radius: 4px;
+cursor: pointer;
+z-index: 2500;
+box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+user-select: none;
+transform: translate(-50%, -100%);
+margin-top: -8px;
+}
+
+#hl-delete-popup::after {
+content: '';
+position: absolute;
+bottom: -4px;
+left: 50%;
+transform: translateX(-50%);
+border-width: 4px 4px 0;
+border-style: solid;
+border-color: var(--text-color) transparent;
+display: block;
+width: 0;
+}
+
+/* textarea 뒤편 형광펜 배경 레이어 */
+.hl-backdrop {
+position: absolute;
+top: 0;
+left: 0;
+right: 0;
+bottom: 0;
+margin: 0;
+padding: 0;
+border: none;
+font-family: var(--note-font-family);
+font-size: var(--note-font-size);
+line-height: 2.05;
+letter-spacing: 0.02em;
+word-break: break-word;
+overflow-wrap: break-word;
+white-space: pre-wrap;
+color: transparent;
+pointer-events: none;
+z-index: 1;
+overflow: hidden;
+user-select: none;
+-webkit-user-select: none;
+}
+
+.bottom-note-grow-wrap .hl-backdrop {
+line-height: 2.0;
+}
+
+.hl-backdrop mark {
+color: transparent;
+border-radius: 2px;
+padding: 1px 0;
+}
+
+.hl-backdrop mark.hl-1 { background-color: var(--hl-1); }
+.hl-backdrop mark.hl-2 { background-color: var(--hl-2); }
+.hl-backdrop mark.hl-3 { background-color: var(--hl-3); }
+.hl-backdrop mark.hl-4 { background-color: var(--hl-4); }
+.hl-backdrop mark.hl-5 { background-color: var(--hl-5); }
+.hl-backdrop mark.hl-6 { background-color: var(--hl-6); }
+
+.mid-note-textarea,
+.bottom-note-textarea {
+position: relative;
+z-index: 2;
 }
 
 .note-pill-btn {
@@ -397,6 +612,75 @@ transition: background-color 0.22s ease, border-color 0.22s ease, color 0.22s ea
 
 .note-pill-btn:hover {
 border-color: var(--border-dark);
+}
+
+.note-circle-btn {
+position: relative;
+isolation: isolate;
+width: 42px;
+height: 42px;
+padding: 0;
+border-radius: 50%;
+border: 1px solid var(--border-color);
+background-color: var(--panel-bg);
+color: var(--text-color);
+font-size: 1rem;
+line-height: 1;
+flex-shrink: 0;
+display: inline-flex;
+align-items: center;
+justify-content: center;
+transition: background-color 0.22s ease, border-color 0.22s ease, transform 0.12s ease;
+}
+
+.note-circle-btn:hover {
+border-color: var(--border-dark);
+}
+
+.note-circle-btn:active {
+transform: scale(0.94);
+}
+
+.note-circle-btn img {
+width: 37px;
+height: 37px;
+object-fit: cover;
+border-radius: 50%;
+image-rendering: pixelated;
+mix-blend-mode: multiply;
+pointer-events: none;
+display: block;
+}
+
+body.dark-mode .note-circle-btn img {
+mix-blend-mode: normal;
+}
+
+.note-circle-btn::after {
+content: attr(data-label);
+position: absolute;
+top: 100%;
+left: 50%;
+transform: translateX(-50%);
+margin-top: 8px;
+background-color: var(--text-color);
+color: var(--bg-color);
+font-family: var(--note-font-family);
+font-size: 0.72rem;
+padding: 0.2rem 0.5rem;
+border-radius: 3px;
+white-space: nowrap;
+pointer-events: none;
+opacity: 0;
+visibility: hidden;
+transition: opacity 0.2s;
+z-index: 40;
+box-shadow: 0 2px 5px rgba(0,0,0,0.15);
+}
+
+.note-circle-btn:hover::after {
+opacity: 1;
+visibility: visible;
 }
 
 .note-pill-btn.is-merge-active {
@@ -453,33 +737,28 @@ background-color: transparent;
 transition: background-color 0s linear 0.28s, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.swipe-card-shell.reveal-left,
-.swipe-card-shell.reveal-right,
 .swipe-card-shell.is-flipping {
 background-color: var(--inside-bg);
 transition: none;
 }
 
-.swipe-card-shell.is-inside.reveal-left,
-.swipe-card-shell.is-inside.reveal-right,
 .swipe-card-shell.is-inside.is-flipping {
 background-color: var(--note-panel-bg);
 }
 
-.swipe-card-shell.is-inside.next-front-has-inside.reveal-left,
-.swipe-card-shell.is-inside.next-front-has-inside.reveal-right,
 .swipe-card-shell.is-inside.next-front-has-inside.is-flipping {
 background-color: var(--note-panel-bg-inside);
 }
 
 .swipe-underlay {
 position: absolute;
-top: 0;
-bottom: 0;
-width: 104px;
+top: 1px;
+bottom: 1px;
+width: 130px;
+border-radius: 6px;
 display: flex;
 align-items: stretch;
-justify-content: center;
+background-color: var(--inside-bg);
 z-index: 1;
 pointer-events: none;
 opacity: 0;
@@ -488,10 +767,24 @@ transition: opacity 0.16s ease;
 
 .swipe-underlay.is-left-side {
 left: 0;
+justify-content: flex-start;
 }
 
 .swipe-underlay.is-right-side {
 right: 0;
+justify-content: flex-end;
+}
+
+.swipe-card-shell.is-inside .swipe-underlay {
+background-color: var(--note-panel-bg);
+}
+
+.swipe-card-shell.is-inside.next-front-has-inside .swipe-underlay {
+background-color: var(--note-panel-bg-inside);
+}
+
+.swipe-card-shell.is-inside .swipe-underlay.is-left-side {
+background-color: #f97316;
 }
 
 .swipe-card-shell.reveal-left .swipe-underlay.is-right-side,
@@ -506,7 +799,7 @@ pointer-events: none !important;
 }
 
 .swipe-action-btn {
-width: 100%;
+width: 104px;
 height: 100%;
 border: none;
 background: transparent;
@@ -537,6 +830,10 @@ transform: none;
 
 .swipe-card-shell.is-inside .swipe-action-btn {
 color: var(--note-text-color);
+}
+
+.swipe-card-shell.is-inside .swipe-underlay.is-left-side .swipe-action-btn {
+color: #ffffff;
 }
 
 .swipe-face {
@@ -819,12 +1116,17 @@ border-color: rgba(224, 49, 49, 0.35);
 padding-bottom: max(28px, env(safe-area-inset-bottom));
 }
 
+#page-trash .note-top-row {
+justify-content: flex-end;
+}
+
 /* 집중 조명(Focus Dim) - 상단·하단 동일 적용 · 스와이프 중 유지 */
 body.focus-mid-editor #page-memo {
 background-color: var(--focus-dim-bg);
 }
 
-body.focus-mid-editor .note-pill-btn {
+body.focus-mid-editor .note-pill-btn,
+body.focus-mid-editor .note-circle-btn {
 background-color: var(--focus-dim-panel);
 border-color: var(--focus-dim-border);
 color: var(--focus-dim-text);
@@ -851,6 +1153,16 @@ border-color: var(--focus-active-border-dark);
 .mid-note-textarea,
 .bottom-note-textarea:not([readonly]) {
 caret-color: transparent;
+}
+
+.mid-note-textarea.is-selecting,
+.bottom-note-textarea:not([readonly]).is-selecting {
+caret-color: #007aff;
+}
+
+body.dark-mode .mid-note-textarea.is-selecting,
+body.dark-mode .bottom-note-textarea:not([readonly]).is-selecting {
+caret-color: #429bff;
 }
 
 .fake-caret {
@@ -1533,6 +1845,27 @@ padding: 0 0.75rem;
 font-size: 0.78rem;
 }
 
+.note-circle-btn {
+width: 38px;
+height: 38px;
+font-size: 0.92rem;
+}
+
+.note-top-right {
+gap: 5px;
+}
+
+.hl-pill-wrap {
+height: 38px;
+padding: 0 0.65rem;
+gap: 6px;
+}
+
+.hl-color-box {
+width: 15px;
+height: 15px;
+}
+
 .mid-resize-handle {
 display: none;
 }
@@ -1582,9 +1915,33 @@ font-size: 0.94rem;
 <section id="page-memo" class="view-layer pos-center is-settled">
 <div class="note-layout">
 <header class="note-top-row">
+<div class="hl-pill-wrap" id="hl-palette-wrap">
+<div class="hl-color-box hl-box-1" data-hl="1" data-label="동적 묘사"></div>
+<div class="hl-color-box hl-box-2" data-hl="2" data-label="정적 묘사"></div>
+<div class="hl-color-box hl-box-3" data-hl="3" data-label="상황 진술"></div>
+<div class="hl-color-box hl-box-4" data-hl="4" data-label="생각"></div>
+<div class="hl-color-box hl-box-5" data-hl="5" data-label="감각"></div>
+<div class="hl-color-box hl-box-6" data-hl="6" data-label="사유가 담긴 문장"></div>
+
+<div class="hl-name-modal" id="hl-name-modal">
+<label id="hl-modal-color-title">형광펜 이름 입력</label>
+<input type="text" id="hl-name-input" placeholder="예: 동적 묘사" maxlength="20" autocomplete="off">
+<div class="hl-name-buttons">
+<button type="button" class="s-btn" id="hl-modal-cancel-btn" style="padding:4px 10px; font-size:0.75rem;">취소</button>
+<button type="button" class="s-btn s-btn-primary" id="hl-modal-save-btn" style="padding:4px 10px; font-size:0.75rem;">저장</button>
+</div>
+</div>
+</div>
+
+<button type="button" id="btn-local-backup" class="note-circle-btn" data-label="연결된 파일 없음">
+<img src="./small capibara.jpeg" alt="백업">
+</button>
+
+<div class="note-top-right">
 <button type="button" id="btn-down" class="note-pill-btn">down</button>
 <button type="button" id="btn-merge" class="note-pill-btn">merge</button>
 <button type="button" id="btn-setting" class="note-pill-btn">setting</button>
+</div>
 </header>
 
 <div class="mid-editor-outer" id="mid-editor-outer">
@@ -1603,6 +1960,7 @@ font-size: 0.94rem;
 </svg>
 <div class="mid-note-grow-wrap">
 <div class="mid-note-mirror" id="mid-editor-mirror" aria-hidden="true"></div>
+<div class="hl-backdrop" id="mid-editor-hl-backdrop" aria-hidden="true"></div>
 <textarea id="mid-editor" class="mid-note-textarea" spellcheck="false"></textarea>
 </div>
 </div>
@@ -1961,6 +2319,7 @@ font-size: 0.94rem;
 </div>
 </div>
 
+<div id="hl-delete-popup">삭제</div>
 <div id="toast" class="toast"></div>
 
 <script>
@@ -2034,7 +2393,10 @@ req.onerror = function() { resolve(undefined); };
 }
 
 function idbSet(key, value) {
-if (key !== 'mn_bg_pattern' && key !== 'mn_snapshot_vault' && key !== 'mn_sync_causal_meta') {
+if (key === 'mn_app_data' && typeof scheduleLocalFileBackup === 'function') {
+scheduleLocalFileBackup();
+}
+if (key !== 'mn_bg_pattern' && key !== 'mn_snapshot_vault' && key !== 'mn_sync_causal_meta' && key !== 'mn_backup_file_handle') {
 try {
 var str = JSON.stringify(value);
 if (str && str.length < 400000) {
@@ -2088,11 +2450,26 @@ var FONT_MAP = {
 'mono': 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
 };
 
+var DEFAULT_HL_LABELS = {
+'1': '동적 묘사',
+'2': '정적 묘사',
+'3': '상황 진술',
+'4': '생각',
+'5': '감각',
+'6': '사유가 담긴 문장'
+};
+
 var appData = {
 folders: [],
 deletedIds: {},
+hlLabels: Object.assign({}, DEFAULT_HL_LABELS),
 updatedAt: 0
 };
+
+var selectedHlNumber = null;
+var editingHlNum = null;
+var activeHlDeleteAction = null;
+var suppressNextHlPopup = false;
 
 var localPrefs = {
 darkMode: false,
@@ -2597,6 +2974,305 @@ syncTitleModalInputs();
 5. PAGE 1: 메모 본문 · 양면 슬라이드(inside/out) · switch · 선택 merge
 ========================================================= */
 var midEditorEl = document.getElementById('mid-editor');
+var midHlBackdropEl = document.getElementById('mid-editor-hl-backdrop');
+var hlDeletePopupEl = document.getElementById('hl-delete-popup');
+var hlNameModalEl = document.getElementById('hl-name-modal');
+var hlModalTitleEl = document.getElementById('hl-modal-color-title');
+var hlNameInputEl = document.getElementById('hl-name-input');
+var hlColorBoxes = document.querySelectorAll('#hl-palette-wrap .hl-color-box');
+
+function updateHlPaletteLabels() {
+var labels = Object.assign({}, DEFAULT_HL_LABELS, appData.hlLabels || {});
+for (var i = 0; i < hlColorBoxes.length; i++) {
+var box = hlColorBoxes[i];
+var num = box.getAttribute('data-hl');
+box.setAttribute('data-label', labels[num] || DEFAULT_HL_LABELS[num] || '');
+}
+}
+
+function openHlNameModal(hlNum) {
+editingHlNum = hlNum;
+hlModalTitleEl.textContent = hlNum + '번 형광펜 이름 설정';
+var labels = Object.assign({}, DEFAULT_HL_LABELS, appData.hlLabels || {});
+hlNameInputEl.value = labels[hlNum] || '';
+hlNameModalEl.style.display = 'block';
+hlNameInputEl.focus();
+hlNameInputEl.select();
+}
+
+function closeHlNameModal() {
+hlNameModalEl.style.display = 'none';
+editingHlNum = null;
+}
+
+function saveHlName() {
+if (editingHlNum) {
+if (!appData.hlLabels || typeof appData.hlLabels !== 'object') {
+appData.hlLabels = Object.assign({}, DEFAULT_HL_LABELS);
+}
+var val = hlNameInputEl.value.trim();
+appData.hlLabels[editingHlNum] = val || DEFAULT_HL_LABELS[editingHlNum];
+updateHlPaletteLabels();
+persistAppData(true);
+}
+closeHlNameModal();
+}
+
+for (var hIdx = 0; hIdx < hlColorBoxes.length; hIdx++) {
+(function(box) {
+box.addEventListener('click', function(e) {
+e.stopPropagation();
+var num = box.getAttribute('data-hl');
+if (selectedHlNumber === num) {
+selectedHlNumber = null;
+box.classList.remove('selected');
+} else {
+for (var j = 0; j < hlColorBoxes.length; j++) hlColorBoxes[j].classList.remove('selected');
+selectedHlNumber = num;
+box.classList.add('selected');
+}
+});
+box.addEventListener('dblclick', function(e) {
+e.preventDefault();
+e.stopPropagation();
+openHlNameModal(box.getAttribute('data-hl'));
+});
+box.addEventListener('contextmenu', function(e) {
+e.preventDefault();
+e.stopPropagation();
+openHlNameModal(box.getAttribute('data-hl'));
+});
+})(hlColorBoxes[hIdx]);
+}
+
+document.getElementById('hl-modal-save-btn').addEventListener('click', function(e) {
+e.stopPropagation();
+saveHlName();
+});
+document.getElementById('hl-modal-cancel-btn').addEventListener('click', function(e) {
+e.stopPropagation();
+closeHlNameModal();
+});
+hlNameInputEl.addEventListener('keydown', function(e) {
+if (e.key === 'Enter') { e.preventDefault(); saveHlName(); }
+else if (e.key === 'Escape') { closeHlNameModal(); }
+});
+
+function normalizeHlRanges(ranges, maxLen) {
+if (!Array.isArray(ranges) || !ranges.length) return [];
+var clean = [];
+for (var i = 0; i < ranges.length; i++) {
+var r = ranges[i];
+if (!r) continue;
+var s = Math.max(0, Math.min(maxLen, parseInt(r.s, 10) || 0));
+var e = Math.max(0, Math.min(maxLen, parseInt(r.e, 10) || 0));
+var c = String(r.c || '1');
+if (e > s && /^[1-6]$/.test(c)) {
+clean.push({ s: s, e: e, c: c });
+}
+}
+clean.sort(function(a, b) { return a.s - b.s || a.e - b.e; });
+var merged = [];
+for (var j = 0; j < clean.length; j++) {
+var cur = clean[j];
+var prev = merged[merged.length - 1];
+if (prev && prev.c === cur.c && cur.s <= prev.e) {
+prev.e = Math.max(prev.e, cur.e);
+} else {
+merged.push(cur);
+}
+}
+return merged;
+}
+
+function addHlRange(ranges, start, end, colorNum, maxLen) {
+var base = normalizeHlRanges(ranges, maxLen);
+var next = [];
+for (var i = 0; i < base.length; i++) {
+var r = base[i];
+if (r.e <= start || r.s >= end) {
+next.push(r);
+} else {
+if (r.s < start) next.push({ s: r.s, e: start, c: r.c });
+if (r.e > end) next.push({ s: end, e: r.e, c: r.c });
+}
+}
+next.push({ s: start, e: end, c: String(colorNum) });
+return normalizeHlRanges(next, maxLen);
+}
+
+function adjustHlRangesOnEdit(oldText, newText, ranges) {
+if (!Array.isArray(ranges) || !ranges.length) return [];
+var oldStr = oldText || '';
+var newStr = newText || '';
+if (oldStr === newStr) return normalizeHlRanges(ranges, newStr.length);
+
+var prefix = 0;
+var minLen = Math.min(oldStr.length, newStr.length);
+while (prefix < minLen && oldStr.charAt(prefix) === newStr.charAt(prefix)) prefix++;
+
+var suffix = 0;
+while (
+suffix < (oldStr.length - prefix) &&
+suffix < (newStr.length - prefix) &&
+oldStr.charAt(oldStr.length - 1 - suffix) === newStr.charAt(newStr.length - 1 - suffix)
+) suffix++;
+
+var editStart = prefix;
+var editEndOld = oldStr.length - suffix;
+var delta = newStr.length - oldStr.length;
+var out = [];
+
+for (var i = 0; i < ranges.length; i++) {
+var s = ranges[i].s;
+var e = ranges[i].e;
+var c = ranges[i].c;
+if (e <= editStart) {
+out.push({ s: s, e: e, c: c });
+} else if (s >= editEndOld) {
+out.push({ s: s + delta, e: e + delta, c: c });
+} else {
+var ns = (s <= editStart) ? s : (editStart + Math.max(0, delta));
+var ne = (e >= editEndOld) ? (e + delta) : editStart;
+if (ne > ns) out.push({ s: ns, e: ne, c: c });
+}
+}
+return normalizeHlRanges(out, newStr.length);
+}
+
+function removeConnectedHlAt(ranges, pos, maxLen) {
+var list = normalizeHlRanges(ranges, maxLen);
+var targetIdx = -1;
+for (var i = 0; i < list.length; i++) {
+if (pos >= list[i].s && pos <= list[i].e) {
+targetIdx = i;
+break;
+}
+}
+if (targetIdx === -1) return null;
+var cStart = list[targetIdx].s;
+var cEnd = list[targetIdx].e;
+var removed = {};
+removed[targetIdx] = true;
+var changed = true;
+while (changed) {
+changed = false;
+for (var j = 0; j < list.length; j++) {
+if (removed[j]) continue;
+if (list[j].s <= cEnd && list[j].e >= cStart) {
+removed[j] = true;
+cStart = Math.min(cStart, list[j].s);
+cEnd = Math.max(cEnd, list[j].e);
+changed = true;
+}
+}
+}
+var kept = [];
+for (var k = 0; k < list.length; k++) {
+if (!removed[k]) kept.push(list[k]);
+}
+return kept;
+}
+
+function renderHlBackdrop(backdropEl, text, ranges) {
+if (!backdropEl) return;
+var str = text || '';
+var list = normalizeHlRanges(ranges, str.length);
+backdropEl.textContent = '';
+if (!list.length) return;
+var frag = document.createDocumentFragment();
+var cursor = 0;
+for (var i = 0; i < list.length; i++) {
+var r = list[i];
+if (r.s > cursor) {
+frag.appendChild(document.createTextNode(str.slice(cursor, r.s)));
+}
+var mark = document.createElement('mark');
+mark.className = 'hl-' + r.c;
+mark.textContent = str.slice(r.s, r.e);
+frag.appendChild(mark);
+cursor = r.e;
+}
+if (cursor < str.length) {
+frag.appendChild(document.createTextNode(str.slice(cursor)));
+}
+frag.appendChild(document.createTextNode('\u200b'));
+backdropEl.appendChild(frag);
+}
+
+function hideHlDeletePopup() {
+if (hlDeletePopupEl) hlDeletePopupEl.style.display = 'none';
+activeHlDeleteAction = null;
+}
+
+function showHlDeletePopup(ta, ranges, clickPos, onConfirmDelete) {
+var list = normalizeHlRanges(ranges, (ta.value || '').length);
+var hit = null;
+for (var i = 0; i < list.length; i++) {
+if (clickPos >= list[i].s && clickPos <= list[i].e) {
+hit = list[i];
+break;
+}
+}
+if (!hit) {
+hideHlDeletePopup();
+return;
+}
+var midIdx = Math.min((ta.value || '').length - 1, Math.max(0, Math.floor((hit.s + hit.e) / 2)));
+var rect = getSymbolRectInTextarea(ta, midIdx);
+hlDeletePopupEl.style.left = Math.round((rect.left + rect.right) / 2) + 'px';
+hlDeletePopupEl.style.top = Math.round(rect.top) + 'px';
+hlDeletePopupEl.style.display = 'block';
+activeHlDeleteAction = onConfirmDelete;
+}
+
+hlDeletePopupEl.addEventListener('click', function(e) {
+e.stopPropagation();
+if (typeof activeHlDeleteAction === 'function') {
+activeHlDeleteAction();
+}
+hideHlDeletePopup();
+});
+
+function tryApplyHighlightSelection(ta, getRanges, setRanges, backdropEl) {
+if (!selectedHlNumber || !ta || ta.readOnly) return false;
+var s = ta.selectionStart;
+var e = ta.selectionEnd;
+if (s === null || e === null || s === e) return false;
+var start = Math.min(s, e);
+var end = Math.max(s, e);
+var next = addHlRange(getRanges(), start, end, selectedHlNumber, (ta.value || '').length);
+setRanges(next);
+renderHlBackdrop(backdropEl, ta.value, next);
+suppressNextHlPopup = true;
+setTimeout(function() { suppressNextHlPopup = false; }, 120);
+try { ta.setSelectionRange(end, end); } catch (err) {}
+ta.classList.remove('is-selecting');
+persistAppData(true);
+return true;
+}
+
+function handleHlClickCheck(ta, shell, getRanges, setRanges, backdropEl) {
+if (!ta || ta.readOnly || isNoteMergeMode) return;
+if (suppressNextHlPopup) return;
+if (shell && shell._suppressClickUntil && Date.now() < shell._suppressClickUntil) return;
+if (ta.selectionStart !== ta.selectionEnd) {
+hideHlDeletePopup();
+return;
+}
+var pos = ta.selectionStart;
+var curRanges = getRanges();
+var hitRanges = removeConnectedHlAt(curRanges, pos, (ta.value || '').length);
+if (!hitRanges) {
+hideHlDeletePopup();
+return;
+}
+showHlDeletePopup(ta, curRanges, pos, function() {
+setRanges(hitRanges);
+renderHlBackdrop(backdropEl, ta.value, hitRanges);
+persistAppData(true);
+});
+}
 var midShellEl = document.getElementById('mid-editor-shell');
 var midPanelEl = document.getElementById('mid-editor-panel');
 var midFlipBtn = document.getElementById('mid-flip-btn');
@@ -2838,8 +3514,10 @@ if (e.button !== undefined && e.button !== 0) return;
 
 var curOff = shell._swipeOffset || 0;
 var isMouse = (e.pointerType === 'mouse');
-if (isMouse && curOff === 0 && e.target === textarea && document.activeElement === textarea) {
-return;
+if (curOff === 0 && textarea) {
+if (isMouse && e.target === textarea) return;
+if (textarea.selectionStart !== textarea.selectionEnd) return;
+if (document.activeElement === textarea) return;
 }
 
 dragging = true;
@@ -2965,6 +3643,8 @@ midShellEl.classList.toggle('next-front-has-inside', hasInside);
 if (midPanelEl) midPanelEl.classList.toggle('is-crossed', isCrossed);
 var flipLabel = midFlipBtn.querySelector('.swipe-action-label');
 if (flipLabel) flipLabel.textContent = midEditorIsInside ? 'out' : 'inside';
+var swLabel = midSwitchBtn.querySelector('.swipe-action-label');
+if (swLabel) swLabel.textContent = midEditorIsInside ? 'pin' : 'switch';
 }
 
 function renderMemoPage() {
@@ -2976,6 +3656,10 @@ var expectedVal = midEditorIsInside ? (folder.draftInside || '') : (folder.draft
 if (document.activeElement !== midEditorEl) {
 midEditorEl.value = expectedVal;
 }
+midEditorEl._prevVal = midEditorEl.value;
+var expectedHl = midEditorIsInside ? (folder.draftInsideHl || []) : (folder.draftHl || []);
+renderHlBackdrop(midHlBackdropEl, midEditorEl.value, expectedHl);
+updateHlPaletteLabels();
 autoResizeTextarea(midEditorEl);
 renderBottomBoxes(folder);
 updateMergeButtonUI();
@@ -3030,7 +3714,7 @@ shell.className = 'swipe-card-shell bottom-note-shell' +
 (isSelected ? ' merge-selected' : '');
 shell.dataset.blockId = blk.id;
 
-/* 왼쪽 밑면: 오른쪽으로 밀었을 때 보이는 switch */
+/* 왼쪽 밑면: 오른쪽으로 밀었을 때 보이는 switch / pin */
 var leftUnder = document.createElement('div');
 leftUnder.className = 'swipe-underlay is-left-side';
 var swBtn = document.createElement('button');
@@ -3038,11 +3722,15 @@ swBtn.type = 'button';
 swBtn.className = 'swipe-action-btn';
 var swLbl = document.createElement('span');
 swLbl.className = 'swipe-action-label';
-swLbl.textContent = 'switch';
+swLbl.textContent = isInside ? (blk.pinned ? 'unpin' : 'pin') : 'switch';
 swBtn.appendChild(swLbl);
 swBtn.addEventListener('click', function(ev) {
 ev.stopPropagation();
+if (blockSideState[blk.id]) {
+togglePinBottomBlock(folder.id, blk.id);
+} else {
 openSwitchFolderModal({ type: 'block', blockId: blk.id, shell: shell });
+}
 });
 leftUnder.appendChild(swBtn);
 
@@ -3070,13 +3758,19 @@ var mirror = document.createElement('div');
 mirror.className = 'bottom-note-mirror';
 mirror.setAttribute('aria-hidden', 'true');
 
+var hlBackdrop = document.createElement('div');
+hlBackdrop.className = 'hl-backdrop';
+hlBackdrop.setAttribute('aria-hidden', 'true');
+
 var ta = document.createElement('textarea');
 ta.className = 'bottom-note-textarea';
 ta.rows = 1;
 ta.spellcheck = false;
 var initText = isInside ? (blk.insideText || '') : (blk.text || '');
 ta.value = initText;
+ta._prevVal = initText;
 mirror.textContent = initText + '\u200b';
+renderHlBackdrop(hlBackdrop, initText, isInside ? (blk.insideHl || []) : (blk.hl || []));
 
 var liveFolderId = folder.id;
 var liveBlkId = blk.id;
@@ -3092,18 +3786,38 @@ return { folder: liveFolder, blk: liveFolder.blocks[i] };
 return null;
 }
 
+function getBlkHl() {
+var pair = getLivePair();
+if (!pair) return [];
+return blockSideState[liveBlkId] ? (pair.blk.insideHl || []) : (pair.blk.hl || []);
+}
+
+function setBlkHl(next) {
+var pair = getLivePair();
+if (!pair) return;
+if (blockSideState[liveBlkId]) pair.blk.insideHl = next;
+else pair.blk.hl = next;
+pair.folder.updatedAt = Date.now();
+}
+
 function syncBlockValueFromTa() {
 var pair = getLivePair();
 if (!pair) return;
 var curSideInside = !!blockSideState[liveBlkId];
+var prev = (typeof ta._prevVal === 'string') ? ta._prevVal : (curSideInside ? (pair.blk.insideText || '') : (pair.blk.text || ''));
+var nextHl = adjustHlRangesOnEdit(prev, ta.value, getBlkHl());
+ta._prevVal = ta.value;
 if (curSideInside) {
 pair.blk.insideText = ta.value;
+pair.blk.insideHl = nextHl;
 var hasIn = pair.blk.insideText.trim() !== '';
 shell.classList.toggle('has-inside', hasIn);
 shell.classList.toggle('next-front-has-inside', hasIn);
 } else {
 pair.blk.text = ta.value;
+pair.blk.hl = nextHl;
 }
+renderHlBackdrop(hlBackdrop, ta.value, nextHl);
 pair.folder.updatedAt = Date.now();
 autoResizeTextarea(ta);
 debouncedSave();
@@ -3133,8 +3847,19 @@ syncBlockValueFromTa();
 }
 });
 
+ta.addEventListener('mouseup', function() {
+tryApplyHighlightSelection(ta, getBlkHl, setBlkHl, hlBackdrop);
+});
+
+ta.addEventListener('touchend', function() {
+setTimeout(function() {
+tryApplyHighlightSelection(ta, getBlkHl, setBlkHl, hlBackdrop);
+}, 30);
+});
+
 ta.addEventListener('click', function(ev) {
 handleToggleSymbolClick(ta, shell, ev, syncBlockValueFromTa);
+handleHlClickCheck(ta, shell, getBlkHl, setBlkHl, hlBackdrop);
 });
 
 ta.addEventListener('focus', function() {
@@ -3182,8 +3907,11 @@ shell.classList.toggle('has-inside', hasIn);
 shell.classList.toggle('next-front-has-inside', hasIn);
 box.classList.toggle('is-crossed', nextInside ? !!pair.blk.insideCrossed : !!pair.blk.crossed);
 flipLbl.textContent = nextInside ? 'out' : 'inside';
+swLbl.textContent = nextInside ? (pair.blk.pinned ? 'unpin' : 'pin') : 'switch';
 var nextVal = nextInside ? (pair.blk.insideText || '') : (pair.blk.text || '');
 ta.value = nextVal;
+ta._prevVal = nextVal;
+renderHlBackdrop(hlBackdrop, nextVal, nextInside ? (pair.blk.insideHl || []) : (pair.blk.hl || []));
 autoResizeTextarea(ta);
 });
 });
@@ -3200,6 +3928,7 @@ isDisabled: function() { return isNoteMergeMode; }
 });
 
 growWrap.appendChild(mirror);
+growWrap.appendChild(hlBackdrop);
 growWrap.appendChild(ta);
 box.appendChild(growWrap);
 shell.appendChild(leftUnder);
@@ -3224,13 +3953,103 @@ midEditorIsInside = !midEditorIsInside;
 saveSidePrefs();
 updateMidShellVisuals(folder);
 midEditorEl.value = midEditorIsInside ? (folder.draftInside || '') : (folder.draft || '');
+midEditorEl._prevVal = midEditorEl.value;
+renderHlBackdrop(midHlBackdropEl, midEditorEl.value, midEditorIsInside ? (folder.draftInsideHl || []) : (folder.draftHl || []));
 autoResizeTextarea(midEditorEl);
 });
 });
 
+function getPinInsertIndex(blocks) {
+var idx = 0;
+for (var i = 0; i < blocks.length; i++) {
+if (blocks[i] && blocks[i].pinned) idx = i + 1;
+}
+return idx;
+}
+
+function pinTopDraftToBottom() {
+closeAllSwipeShells(null);
+exitNoteMergeMode(true);
+var folder = getFolderById(activeFolderId);
+if (!folder) return;
+if (midEditorIsInside) folder.draftInside = midEditorEl.value;
+else folder.draft = midEditorEl.value;
+
+var frontTxt = (folder.draft || '').trim() ? (folder.draft || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
+var inTxt = (folder.draftInside || '').trim() ? (folder.draftInside || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
+if (!frontTxt && !inTxt) return;
+
+if (!Array.isArray(folder.blocks)) folder.blocks = [];
+var newBlkId = generateId('blk');
+var insertIdx = getPinInsertIndex(folder.blocks);
+folder.blocks.splice(insertIdx, 0, {
+id: newBlkId,
+text: frontTxt,
+insideText: inTxt,
+hl: Array.isArray(folder.draftHl) ? folder.draftHl : [],
+insideHl: Array.isArray(folder.draftInsideHl) ? folder.draftInsideHl : [],
+crossed: !!folder.draftCrossed,
+insideCrossed: !!folder.draftInsideCrossed,
+pinned: true
+});
+folder.draft = '';
+folder.draftInside = '';
+folder.draftHl = [];
+folder.draftInsideHl = [];
+folder.draftCrossed = false;
+folder.draftInsideCrossed = false;
+midEditorIsInside = false;
+delete blockSideState[newBlkId];
+saveSidePrefs();
+midEditorEl.value = '';
+midEditorEl._prevVal = '';
+renderHlBackdrop(midHlBackdropEl, '', []);
+autoResizeTextarea(midEditorEl);
+updateMidShellVisuals(folder);
+folder.updatedAt = Date.now();
+
+saveSnapshotToVault('pin 저장 백업', true);
+persistAppData(true);
+renderBottomBoxes(folder);
+}
+
+function togglePinBottomBlock(folderId, blkId) {
+closeAllSwipeShells(null);
+var folder = getFolderById(folderId);
+if (!folder || !Array.isArray(folder.blocks)) return;
+var blkIdx = -1;
+for (var i = 0; i < folder.blocks.length; i++) {
+if (folder.blocks[i].id === blkId) {
+blkIdx = i;
+break;
+}
+}
+if (blkIdx === -1) return;
+
+var blk = folder.blocks[blkIdx];
+if (blk.pinned) {
+blk.pinned = false;
+} else {
+folder.blocks.splice(blkIdx, 1);
+blk.pinned = true;
+var insertIdx = getPinInsertIndex(folder.blocks);
+folder.blocks.splice(insertIdx, 0, blk);
+}
+
+delete blockSideState[blkId];
+saveSidePrefs();
+folder.updatedAt = Date.now();
+persistAppData(true);
+renderBottomBoxes(folder);
+}
+
 midSwitchBtn.addEventListener('click', function(ev) {
 ev.stopPropagation();
+if (midEditorIsInside) {
+pinTopDraftToBottom();
+} else {
 openSwitchFolderModal({ type: 'top', shell: midShellEl });
+}
 });
 
 function debouncedSave() {
@@ -3300,14 +4119,34 @@ else folder.draft = midEditorEl.value;
 persistAppData(true);
 });
 
+function getMidHl() {
+var folder = getFolderById(activeFolderId);
+if (!folder) return [];
+return midEditorIsInside ? (folder.draftInsideHl || []) : (folder.draftHl || []);
+}
+
+function setMidHl(next) {
+var folder = getFolderById(activeFolderId);
+if (!folder) return;
+if (midEditorIsInside) folder.draftInsideHl = next;
+else folder.draftHl = next;
+folder.updatedAt = Date.now();
+}
+
 function syncMidValueFromTa() {
 var folder = getFolderById(activeFolderId);
 if (!folder) return;
+var prev = (typeof midEditorEl._prevVal === 'string') ? midEditorEl._prevVal : (midEditorIsInside ? (folder.draftInside || '') : (folder.draft || ''));
+var nextHl = adjustHlRangesOnEdit(prev, midEditorEl.value, getMidHl());
+midEditorEl._prevVal = midEditorEl.value;
 if (midEditorIsInside) {
 folder.draftInside = midEditorEl.value;
+folder.draftInsideHl = nextHl;
 } else {
 folder.draft = midEditorEl.value;
+folder.draftHl = nextHl;
 }
+renderHlBackdrop(midHlBackdropEl, midEditorEl.value, nextHl);
 folder.updatedAt = Date.now();
 updateMidShellVisuals(folder);
 autoResizeTextarea(midEditorEl);
@@ -3336,8 +4175,19 @@ syncMidValueFromTa();
 }
 });
 
+midEditorEl.addEventListener('mouseup', function() {
+tryApplyHighlightSelection(midEditorEl, getMidHl, setMidHl, midHlBackdropEl);
+});
+
+midEditorEl.addEventListener('touchend', function() {
+setTimeout(function() {
+tryApplyHighlightSelection(midEditorEl, getMidHl, setMidHl, midHlBackdropEl);
+}, 30);
+});
+
 midEditorEl.addEventListener('click', function(ev) {
 handleToggleSymbolClick(midEditorEl, midShellEl, ev, syncMidValueFromTa);
+handleHlClickCheck(midEditorEl, midShellEl, getMidHl, setMidHl, midHlBackdropEl);
 });
 
 /* 상단 버튼: down / merge / setting */
@@ -3371,16 +4221,22 @@ folder.blocks.push({
 id: newBlkId,
 text: frontTxt,
 insideText: inTxt,
+hl: Array.isArray(folder.draftHl) ? folder.draftHl : [],
+insideHl: Array.isArray(folder.draftInsideHl) ? folder.draftInsideHl : [],
 crossed: !!folder.draftCrossed,
 insideCrossed: !!folder.draftInsideCrossed
 });
 folder.draft = '';
 folder.draftInside = '';
+folder.draftHl = [];
+folder.draftInsideHl = [];
 folder.draftCrossed = false;
 folder.draftInsideCrossed = false;
 midEditorIsInside = false;
 saveSidePrefs();
 midEditorEl.value = '';
+midEditorEl._prevVal = '';
+renderHlBackdrop(midHlBackdropEl, '', []);
 autoResizeTextarea(midEditorEl);
 updateMidShellVisuals(folder);
 folder.updatedAt = Date.now();
@@ -3417,23 +4273,51 @@ saveSnapshotToVault('메모 합치기 전 자동 백업', true);
 var firstIdx = -1;
 var frontParts = [];
 var insideParts = [];
+var frontOffset = 0;
+var insideOffset = 0;
+var mergedFrontHl = [];
+var mergedInsideHl = [];
 var selectedMap = {};
 var hasFront = false;
 var allFrontCrossed = true;
 var hasInside = false;
 var allInsideCrossed = true;
+var anyPinned = false;
 
 folder.blocks.forEach(function(blk, idx) {
 if (selectedMergeBlockIds.indexOf(blk.id) !== -1) {
 if (firstIdx === -1) firstIdx = idx;
 selectedMap[blk.id] = true;
+if (blk.pinned) anyPinned = true;
 if (blk.text && blk.text.trim() !== '') {
-frontParts.push(blk.text.trim());
+var rawF = blk.text;
+var trimmedF = rawF.trim();
+var leadF = rawF.indexOf(trimmedF);
+if (Array.isArray(blk.hl)) {
+blk.hl.forEach(function(r) {
+var ns = Math.max(0, r.s - leadF);
+var ne = Math.min(trimmedF.length, r.e - leadF);
+if (ne > ns) mergedFrontHl.push({ s: frontOffset + ns, e: frontOffset + ne, c: r.c });
+});
+}
+frontParts.push(trimmedF);
+frontOffset += trimmedF.length + 2;
 hasFront = true;
 if (!blk.crossed) allFrontCrossed = false;
 }
 if (blk.insideText && blk.insideText.trim() !== '') {
-insideParts.push(blk.insideText.trim());
+var rawI = blk.insideText;
+var trimmedI = rawI.trim();
+var leadI = rawI.indexOf(trimmedI);
+if (Array.isArray(blk.insideHl)) {
+blk.insideHl.forEach(function(r) {
+var ns = Math.max(0, r.s - leadI);
+var ne = Math.min(trimmedI.length, r.e - leadI);
+if (ne > ns) mergedInsideHl.push({ s: insideOffset + ns, e: insideOffset + ne, c: r.c });
+});
+}
+insideParts.push(trimmedI);
+insideOffset += trimmedI.length + 2;
 hasInside = true;
 if (!blk.insideCrossed) allInsideCrossed = false;
 }
@@ -3442,12 +4326,17 @@ delete blockSideState[blk.id];
 });
 saveSidePrefs();
 
+var mergedFrontText = frontParts.join('\n\n');
+var mergedInsideText = insideParts.join('\n\n');
 var mergedBlock = {
 id: generateId('blk'),
-text: frontParts.join('\n\n'),
-insideText: insideParts.join('\n\n'),
+text: mergedFrontText,
+insideText: mergedInsideText,
+hl: normalizeHlRanges(mergedFrontHl, mergedFrontText.length),
+insideHl: normalizeHlRanges(mergedInsideHl, mergedInsideText.length),
 crossed: hasFront && allFrontCrossed,
-insideCrossed: hasInside && allInsideCrossed
+insideCrossed: hasInside && allInsideCrossed,
+pinned: anyPinned
 };
 
 var nextBlocks = [];
@@ -3573,6 +4462,8 @@ restoreTarget.blocks.push({
 id: restoredId,
 text: blk.text || '',
 insideText: blk.insideText || '',
+hl: Array.isArray(blk.hl) ? blk.hl : [],
+insideHl: Array.isArray(blk.insideHl) ? blk.insideHl : [],
 crossed: !!blk.crossed,
 insideCrossed: !!blk.insideCrossed
 });
@@ -3614,16 +4505,22 @@ targetFolder.blocks.push({
 id: movedTopId,
 text: frontTxt,
 insideText: inTxt,
+hl: Array.isArray(curFolder.draftHl) ? curFolder.draftHl : [],
+insideHl: Array.isArray(curFolder.draftInsideHl) ? curFolder.draftInsideHl : [],
 crossed: !!curFolder.draftCrossed,
 insideCrossed: !!curFolder.draftInsideCrossed
 });
 curFolder.draft = '';
 curFolder.draftInside = '';
+curFolder.draftHl = [];
+curFolder.draftInsideHl = [];
 curFolder.draftCrossed = false;
 curFolder.draftInsideCrossed = false;
 midEditorIsInside = false;
 saveSidePrefs();
 midEditorEl.value = '';
+midEditorEl._prevVal = '';
+renderHlBackdrop(midHlBackdropEl, '', []);
 autoResizeTextarea(midEditorEl);
 curFolder.updatedAt = now;
 targetFolder.updatedAt = now;
@@ -3661,8 +4558,11 @@ targetFolder.blocks.push({
 id: movedBlkId,
 text: blk.text || '',
 insideText: blk.insideText || '',
+hl: Array.isArray(blk.hl) ? blk.hl : [],
+insideHl: Array.isArray(blk.insideHl) ? blk.insideHl : [],
 crossed: !!blk.crossed,
-insideCrossed: !!blk.insideCrossed
+insideCrossed: !!blk.insideCrossed,
+pinned: (targetFolderId === TRASH_FOLDER_ID) ? false : !!blk.pinned
 });
 curFolder.updatedAt = now;
 targetFolder.updatedAt = now;
@@ -4006,6 +4906,12 @@ if (isListMergeMode && (!tgt || !tgt.closest('.book-row, .modal-overlay'))) {
 isListMergeMode = false;
 listMergeSelectedIds = [];
 renderFoldersList();
+}
+if (hlDeletePopupEl && !hlDeletePopupEl.contains(e.target) && !isMemoTextarea(e.target)) {
+hideHlDeletePopup();
+}
+if (hlNameModalEl && !hlNameModalEl.contains(e.target) && (!tgt || !tgt.classList.contains('hl-color-box'))) {
+closeHlNameModal();
 }
 });
 
@@ -4760,6 +5666,135 @@ document.body.removeChild(a);
 URL.revokeObjectURL(url);
 }
 
+/* 로컬 파일 자동 덮어쓰기 (File System Access API) */
+var localBackupFileHandle = null;
+var localBackupWriting = false;
+var localBackupQueued = false;
+var localBackupDebounceTimer = null;
+
+function updateLocalBackupBtnUI(connected) {
+var btn = document.getElementById('btn-local-backup');
+if (!btn) return;
+btn.classList.toggle('is-backup-connected', !!connected);
+if (localBackupFileHandle && localBackupFileHandle.name) {
+btn.setAttribute('data-label', connected ? localBackupFileHandle.name : (localBackupFileHandle.name + ' (클릭하여 재연결)'));
+} else {
+btn.setAttribute('data-label', '연결된 파일 없음');
+}
+}
+
+function writeAppDataToLocalHandle(handle) {
+if (!handle) return Promise.resolve(false);
+if (localBackupWriting) {
+localBackupQueued = true;
+return Promise.resolve(false);
+}
+localBackupWriting = true;
+return handle.queryPermission({ mode: 'readwrite' }).then(function(perm) {
+if (perm !== 'granted') {
+updateLocalBackupBtnUI(false);
+return false;
+}
+return handle.createWritable().then(function(writable) {
+return writable.write(JSON.stringify(appData, null, 2)).then(function() {
+return writable.close();
+});
+}).then(function() {
+updateLocalBackupBtnUI(true);
+return true;
+});
+}).catch(function() {
+updateLocalBackupBtnUI(false);
+return false;
+}).finally(function() {
+localBackupWriting = false;
+if (localBackupQueued) {
+localBackupQueued = false;
+writeAppDataToLocalHandle(localBackupFileHandle);
+}
+});
+}
+
+function scheduleLocalFileBackup() {
+if (!localBackupFileHandle) return;
+if (localBackupDebounceTimer) clearTimeout(localBackupDebounceTimer);
+localBackupDebounceTimer = setTimeout(function() {
+localBackupDebounceTimer = null;
+writeAppDataToLocalHandle(localBackupFileHandle);
+}, 300);
+}
+
+function initLocalBackupHandle() {
+if (typeof window.showSaveFilePicker !== 'function') return;
+idbGet('mn_backup_file_handle').then(function(handle) {
+if (!handle) return;
+localBackupFileHandle = handle;
+handle.queryPermission({ mode: 'readwrite' }).then(function(perm) {
+updateLocalBackupBtnUI(perm === 'granted');
+}).catch(function() {
+updateLocalBackupBtnUI(false);
+});
+});
+}
+
+function handleLocalBackupBtnClick() {
+if (typeof window.showSaveFilePicker !== 'function') {
+exportBackupJson();
+showToast('백업 파일 다운로드됨');
+return;
+}
+
+function pickAndConnectNewFile() {
+return window.showSaveFilePicker({
+suggestedName: 'memo_note_data.json',
+types: [{
+description: 'JSON Files',
+accept: { 'application/json': ['.json'] }
+}]
+}).then(function(handle) {
+localBackupFileHandle = handle;
+return idbSet('mn_backup_file_handle', handle).then(function() {
+return writeAppDataToLocalHandle(handle);
+});
+}).then(function(ok) {
+if (ok) showToast('로컬 파일 자동 백업 연결됨');
+}).catch(function(err) {
+if (err && err.name !== 'AbortError') {
+showToast('파일 연결 실패');
+}
+});
+}
+
+if (localBackupFileHandle) {
+localBackupFileHandle.queryPermission({ mode: 'readwrite' }).then(function(perm) {
+if (perm === 'granted') {
+return writeAppDataToLocalHandle(localBackupFileHandle).then(function(ok) {
+if (ok) showToast('로컬 파일에 덮어쓰기 완료');
+else return pickAndConnectNewFile();
+});
+}
+return localBackupFileHandle.requestPermission({ mode: 'readwrite' }).then(function(reqPerm) {
+if (reqPerm === 'granted') {
+return writeAppDataToLocalHandle(localBackupFileHandle).then(function(ok) {
+if (ok) showToast('자동 백업 다시 연결됨');
+else return pickAndConnectNewFile();
+});
+}
+return pickAndConnectNewFile();
+});
+}).catch(function() {
+pickAndConnectNewFile();
+});
+} else {
+pickAndConnectNewFile();
+}
+}
+
+document.getElementById('btn-local-backup').addEventListener('click', function(e) {
+e.stopPropagation();
+handleLocalBackupBtnClick();
+});
+
 document.getElementById('backup-file-input').addEventListener('change', function(e) {
 var file = e.target.files[0];
 if (!file) return;
@@ -5429,10 +6464,18 @@ if (!f || !f.id) return;
 activeIds[f.id] = true;
 var blocks = Array.isArray(f.blocks) ? f.blocks : [];
 var crossedBlocks = {};
+var hlBlocks = {};
+var pinnedBlocks = {};
 blocks.forEach(function(blk) {
 if (!blk || !blk.id) return;
 if (blk.crossed || blk.insideCrossed) {
 crossedBlocks[blk.id] = { f: !!blk.crossed, i: !!blk.insideCrossed };
+}
+if ((blk.hl && blk.hl.length) || (blk.insideHl && blk.insideHl.length)) {
+hlBlocks[blk.id] = { f: blk.hl || [], i: blk.insideHl || [] };
+}
+if (blk.pinned) {
+pinnedBlocks[blk.id] = true;
 }
 });
 map['folder_meta:' + f.id] = {
@@ -5443,6 +6486,10 @@ blockOrder: blocks.map(function(x) { return x.id; }),
 draftCrossed: !!f.draftCrossed,
 draftInsideCrossed: !!f.draftInsideCrossed,
 crossedBlocks: crossedBlocks,
+draftHl: Array.isArray(f.draftHl) ? f.draftHl : [],
+draftInsideHl: Array.isArray(f.draftInsideHl) ? f.draftInsideHl : [],
+hlBlocks: hlBlocks,
+pinnedBlocks: pinnedBlocks,
 deleted: false
 };
 map['folder_text:' + f.id + ':title'] = f.title || '';
@@ -5463,6 +6510,7 @@ deletedAt: appData.deletedIds[delId] || Date.now()
 };
 }
 });
+map['app_meta:hlLabels'] = Object.assign({}, DEFAULT_HL_LABELS, appData.hlLabels || {});
 return map;
 }
 
@@ -5597,10 +6645,16 @@ return (e && typeof e.v === 'string') ? e.v : '';
 };
 var bMap = blocksByFolder[id] || {};
 var cMap = (meta.crossedBlocks && typeof meta.crossedBlocks === 'object') ? meta.crossedBlocks : {};
+var hMap = (meta.hlBlocks && typeof meta.hlBlocks === 'object') ? meta.hlBlocks : {};
+var pMap = (meta.pinnedBlocks && typeof meta.pinnedBlocks === 'object') ? meta.pinnedBlocks : {};
 Object.keys(bMap).forEach(function(blkId) {
 var cf = cMap[blkId];
 bMap[blkId].crossed = Boolean(cf && cf.f);
 bMap[blkId].insideCrossed = Boolean(cf && cf.i);
+var hf = hMap[blkId];
+bMap[blkId].hl = (hf && Array.isArray(hf.f)) ? hf.f : [];
+bMap[blkId].insideHl = (hf && Array.isArray(hf.i)) ? hf.i : [];
+bMap[blkId].pinned = Boolean(pMap[blkId]);
 });
 var orderedBlocks = [];
 var usedBlk = {};
@@ -5626,6 +6680,8 @@ draft: getTxt('draft'),
 draftInside: getTxt('draftInside'),
 draftCrossed: !!meta.draftCrossed,
 draftInsideCrossed: !!meta.draftInsideCrossed,
+draftHl: Array.isArray(meta.draftHl) ? meta.draftHl : [],
+draftInsideHl: Array.isArray(meta.draftInsideHl) ? meta.draftInsideHl : [],
 blocks: orderedBlocks,
 order: meta.order || 0,
 updatedAt: maxTs
@@ -5635,6 +6691,14 @@ updatedAt: maxTs
 nextFolders.sort(function(a, b) { return (a.order || 0) - (b.order || 0); });
 var changed = (JSON.stringify(appData.folders) !== JSON.stringify(nextFolders)) ||
 (JSON.stringify(appData.deletedIds) !== JSON.stringify(nextDeleted));
+var hlLblEnt = mnLocalStateStore['app_meta:hlLabels'];
+if (hlLblEnt && hlLblEnt.v && typeof hlLblEnt.v === 'object') {
+var nextLabels = Object.assign({}, DEFAULT_HL_LABELS, hlLblEnt.v);
+if (JSON.stringify(appData.hlLabels) !== JSON.stringify(nextLabels)) {
+appData.hlLabels = nextLabels;
+changed = true;
+}
+}
 appData.folders = nextFolders;
 appData.deletedIds = nextDeleted;
 return changed;
@@ -5738,6 +6802,8 @@ var mergedOrder = [];
 if (bid && !orderSet[bid]) { orderSet[bid] = true; mergedOrder.push(bid); }
 });
 var mergedCrossed = Object.assign({}, lose.crossedBlocks || {}, win.crossedBlocks || {});
+var mergedHlBlocks = Object.assign({}, lose.hlBlocks || {}, win.hlBlocks || {});
+var mergedPinnedBlocks = Object.assign({}, lose.pinnedBlocks || {}, win.pinnedBlocks || {});
 nextMeta = {
 id: win.id,
 color: win.color || '#513D86',
@@ -5746,6 +6812,10 @@ blockOrder: mergedOrder,
 draftCrossed: !!win.draftCrossed,
 draftInsideCrossed: !!win.draftInsideCrossed,
 crossedBlocks: mergedCrossed,
+draftHl: Array.isArray(win.draftHl) ? win.draftHl : [],
+draftInsideHl: Array.isArray(win.draftInsideHl) ? win.draftInsideHl : [],
+hlBlocks: mergedHlBlocks,
+pinnedBlocks: mergedPinnedBlocks,
 deleted: false
 };
 metaChangedPush = true;
@@ -5768,6 +6838,16 @@ d: myDeviceId,
 x: Boolean(nextMeta.deleted),
 vc: cloneVC(finalMetaVC)
 };
+return;
+}
+
+if (key === 'app_meta:hlLabels' && remVal && typeof remVal === 'object') {
+if (!locEntry || remTs >= locTs) {
+mnFieldTimestamps[key] = Math.max(locTs, remTs);
+mnLocalStateStore[key] = { v: Object.assign({}, DEFAULT_HL_LABELS, remVal), t: Math.max(locTs, remTs), d: myDeviceId, x: false, vc: mergeVC(mnFieldVectors[key], remVC) };
+} else {
+needPush = true;
+}
 }
 });
 
@@ -6402,6 +7482,8 @@ folder.blocks.push({
 id: detId,
 text: frontTxt,
 insideText: inTxt,
+hl: Array.isArray(folder.draftHl) ? folder.draftHl : [],
+insideHl: Array.isArray(folder.draftInsideHl) ? folder.draftInsideHl : [],
 crossed: !!folder.draftCrossed,
 insideCrossed: !!folder.draftInsideCrossed
 });
@@ -6417,6 +7499,8 @@ sideChanged = true;
 }
 folder.draft = '';
 folder.draftInside = '';
+folder.draftHl = [];
+folder.draftInsideHl = [];
 folder.draftCrossed = false;
 folder.draftInsideCrossed = false;
 folder.updatedAt = now;
@@ -6442,6 +7526,9 @@ var parsedAd = JSON.parse(adRaw);
 if (parsedAd && Array.isArray(parsedAd.folders)) {
 appData.folders = parsedAd.folders;
 appData.deletedIds = parsedAd.deletedIds || {};
+if (parsedAd.hlLabels && typeof parsedAd.hlLabels === 'object') {
+appData.hlLabels = Object.assign({}, DEFAULT_HL_LABELS, parsedAd.hlLabels);
+}
 appData.updatedAt = parsedAd.updatedAt || 0;
 }
 }
@@ -6481,6 +7568,9 @@ var lsNewer = (appData.folders.length > 0 && (!idbData || (appData.updatedAt || 
 if (idbData && !userEditedBeforeInit && !lsNewer) {
 appData.folders = idbData.folders;
 appData.deletedIds = idbData.deletedIds || {};
+if (idbData.hlLabels && typeof idbData.hlLabels === 'object') {
+appData.hlLabels = Object.assign({}, DEFAULT_HL_LABELS, idbData.hlLabels);
+}
 appData.updatedAt = idbData.updatedAt || 0;
 }
 
@@ -6552,6 +7642,8 @@ idbGet('mn_snapshot_vault').then(function(v) {
 if (Array.isArray(v)) mnSnapshotVault = v;
 });
 }, 150);
+
+initLocalBackupHandle();
 
 setTimeout(function() {
 connectFirebaseSync();
@@ -6625,13 +7717,16 @@ var doScroll = pendingTypewriterScroll;
 pendingTypewriterScroll = false;
 
 if (!activeTa || document.activeElement !== activeTa || !document.body.contains(activeTa)) {
+if (activeTa) activeTa.classList.remove('is-selecting');
 hideCaret();
 return;
 }
 if (activeTa.selectionStart !== activeTa.selectionEnd) {
+activeTa.classList.add('is-selecting');
 hideCaret();
 return;
 }
+activeTa.classList.remove('is-selecting');
 
 if (activeTa.scrollTop !== 0) {
 activeTa.scrollTop = 0;
@@ -6701,6 +7796,7 @@ hideCaret();
 });
 
 document.addEventListener('focusout', function() {
+if (activeTa) activeTa.classList.remove('is-selecting');
 activeTa = null;
 hideCaret();
 });
@@ -6751,9 +7847,3 @@ navigator.serviceWorker.register('./sw.js').catch(function() {});
 </script>
 </body>
 </html>
-
-
-
-
-
-
