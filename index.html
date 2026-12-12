@@ -653,7 +653,8 @@ display: block;
 }
 
 body.dark-mode .note-circle-btn img {
-mix-blend-mode: normal;
+filter: invert(1) hue-rotate(180deg) brightness(0.95);
+mix-blend-mode: lighten;
 }
 
 .note-circle-btn::after {
@@ -1940,7 +1941,7 @@ font-size: 0.94rem;
 <div class="note-top-right">
 <button type="button" id="btn-down" class="note-pill-btn">down</button>
 <button type="button" id="btn-merge" class="note-pill-btn">merge</button>
-<button type="button" id="btn-setting" class="note-pill-btn">setting</button>
+<button type="button" id="btn-setting" class="note-pill-btn">set</button>
 </div>
 </header>
 
