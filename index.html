@@ -3784,6 +3784,137 @@ if (shellEl) shellEl.classList.remove('merge-selected');
 }
 }
 
+var memoPointerDown = false;
+var memoPointerDownY = null;
+var pendingBlurCollapses = [];
+var blurCollapseFallbackTimer = null;
+
+function flushPendingBlurCollapses() {
+if (blurCollapseFallbackTimer) {
+clearTimeout(blurCollapseFallbackTimer);
+blurCollapseFallbackTimer = null;
+}
+memoPointerDown = false;
+var pointerY = memoPointerDownY;
+memoPointerDownY = null;
+if (!pendingBlurCollapses.length) return;
+var tasks = pendingBlurCollapses.slice();
+pendingBlurCollapses = [];
+for (var i = 0; i < tasks.length; i++) {
+tasks[i](pointerY);
+}
+}
+
+function handleMemoPointerStart(e) {
+if (currentPage !== 'memo') return;
+var memoLayer = document.getElementById('page-memo');
+if (memoLayer && e.target === memoLayer && typeof e.clientX === 'number' && e.clientX >= memoLayer.clientWidth) {
+return;
+}
+var hadFallbackTimer = Boolean(blurCollapseFallbackTimer);
+if (blurCollapseFallbackTimer) {
+clearTimeout(blurCollapseFallbackTimer);
+blurCollapseFallbackTimer = null;
+}
+memoPointerDown = true;
+memoPointerDownY = (typeof e.clientY === 'number') ? e.clientY : null;
+if (e.type === 'mousedown' && hadFallbackTimer) {
+scheduleBlurCollapseFallback(120);
+}
+}
+
+document.addEventListener('pointerdown', handleMemoPointerStart, true);
+document.addEventListener('mousedown', handleMemoPointerStart, true);
+
+function scheduleBlurCollapseFallback(delay) {
+if (!memoPointerDown && !pendingBlurCollapses.length) return;
+if (blurCollapseFallbackTimer) clearTimeout(blurCollapseFallbackTimer);
+blurCollapseFallbackTimer = setTimeout(flushPendingBlurCollapses, delay);
+}
+
+window.addEventListener('pointerup', function() {
+scheduleBlurCollapseFallback(120);
+}, true);
+
+window.addEventListener('pointercancel', function() {
+scheduleBlurCollapseFallback(60);
+}, true);
+
+window.addEventListener('mouseup', function() {
+scheduleBlurCollapseFallback(80);
+}, true);
+
+window.addEventListener('mousemove', function(e) {
+if (memoPointerDown && e.buttons === 0) {
+flushPendingBlurCollapses();
+}
+}, true);
+
+document.addEventListener('keydown', function() {
+if (memoPointerDown) {
+flushPendingBlurCollapses();
+}
+}, true);
+
+window.addEventListener('blur', function() {
+if (memoPointerDown || pendingBlurCollapses.length) {
+flushPendingBlurCollapses();
+}
+});
+
+document.addEventListener('click', function() {
+if (memoPointerDown || pendingBlurCollapses.length) {
+scheduleBlurCollapseFallback(0);
+}
+}, true);
+
+function collapseBottomBoxNow(blkId, shell, ta, pointerY) {
+if (!shell || !document.body.contains(shell)) return;
+if (editableBlockId === blkId || expandedBlockIds[blkId]) return;
+
+var scrollBox = (currentPage === 'memo') ? document.getElementById('page-memo') : null;
+var beforeRect = scrollBox ? shell.getBoundingClientRect() : null;
+var beforeH = shell.offsetHeight;
+
+shell.classList.add('is-collapsed');
+syncCollapsedOverflowState(ta);
+
+var afterH = shell.offsetHeight;
+var diff = beforeH - afterH;
+
+if (scrollBox && beforeRect && diff > 0) {
+if (typeof pointerY === 'number' && pointerY > beforeRect.bottom) {
+if (typeof window.__markProgrammaticScroll === 'function') {
+window.__markProgrammaticScroll(200);
+}
+scrollBox.scrollTop = Math.max(0, scrollBox.scrollTop - diff);
+} else if (beforeRect.top < 16) {
+var adjust = Math.min(diff, 16 - beforeRect.top);
+if (typeof window.__markProgrammaticScroll === 'function') {
+window.__markProgrammaticScroll(200);
+}
+scrollBox.scrollTop = Math.max(0, scrollBox.scrollTop - adjust);
+}
+}
+
+setTimeout(function() {
+if (shell && document.body.contains(shell) && shell.classList.contains('is-collapsed')) {
+syncCollapsedOverflowState(ta);
+}
+}, 260);
+}
+
+function scheduleBottomBoxCollapseAfterBlur(blkId, shell, ta) {
+delete expandedBlockIds[blkId];
+if (memoPointerDown) {
+pendingBlurCollapses.push(function(pointerY) {
+collapseBottomBoxNow(blkId, shell, ta, pointerY);
+});
+} else {
+collapseBottomBoxNow(blkId, shell, ta, null);
+}
+}
+
 function enterBottomBlockEditMode(blkId, shell, ta, clickedTextarea, selStart, selEnd) {
 if (!ta || isNoteMergeMode) return;
 var scrollBox = document.getElementById('page-memo');
@@ -4017,6 +4148,9 @@ syncFocusDimLater();
 var wasEditable = !ta.readOnly;
 if (editableBlockId === liveBlkId) editableBlockId = null;
 ta.readOnly = true;
+if (wasEditable) {
+scheduleBottomBoxCollapseAfterBlur(liveBlkId, shell, ta);
+}
 if (!wasEditable && !ta._isDirty) return;
 
 var hadEdit = !!ta._isDirty || !!saveDebounceTimer;
@@ -4087,6 +4221,12 @@ if (!expandedBlockIds[liveBlkId]) {
 ev.preventDefault();
 ev.stopPropagation();
 closeAllSwipeShells(null);
+if (document.activeElement && isMemoTextarea(document.activeElement) && document.activeElement !== ta) {
+memoPointerDown = true;
+memoPointerDownY = (typeof ev.clientY === 'number') ? ev.clientY : null;
+document.activeElement.blur();
+scheduleBlurCollapseFallback(0);
+}
 expandedBlockIds[liveBlkId] = true;
 shell.classList.remove('is-collapsed');
 ta.readOnly = true;
@@ -8134,8 +8274,10 @@ var rafId = null;
 var pendingTypewriterScroll = false;
 var pendingViewportFit = false;
 var typewriterAnchorY = null;
+var typewriterPaused = false;
 var needRecaptureAnchor = true;
 var programmaticScrollUntil = 0;
+var touchStartY = null;
 
 function isTargetTextarea(el) {
 return !!(el && !el.readOnly && el.classList &&
@@ -8149,7 +8291,7 @@ caretEl.style.display = 'none';
 function setScrollTopProgrammatic(scrollBox, nextTop) {
 var clamped = Math.max(0, Math.round(nextTop));
 if (Math.abs(scrollBox.scrollTop - clamped) < 1) return;
-programmaticScrollUntil = Date.now() + 120;
+programmaticScrollUntil = Date.now() + 180;
 scrollBox.scrollTop = clamped;
 }
 
@@ -8215,7 +8357,10 @@ var taRect = activeTa.getBoundingClientRect();
 var caretTopVP = taRect.top + innerY;
 var caretBottomVP = caretTopVP + caretH;
 
-if (doViewportFit) {
+if (typewriterPaused) {
+typewriterAnchorY = null;
+needRecaptureAnchor = true;
+} else if (doViewportFit) {
 if (caretBottomVP > vvTop + maxAnchor) {
 setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop + (caretBottomVP - (vvTop + maxAnchor)));
 taRect = activeTa.getBoundingClientRect();
@@ -8230,7 +8375,7 @@ caretBottomVP = caretTopVP + caretH;
 typewriterAnchorY = Math.max(minAnchor, Math.min(maxAnchor, caretBottomVP - vvTop));
 needRecaptureAnchor = false;
 } else if (needRecaptureAnchor || typewriterAnchorY === null) {
-if (!doScroll) {
+if (doScroll) {
 if (caretBottomVP > vvTop + maxAnchor) {
 setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop + (caretBottomVP - (vvTop + maxAnchor)));
 taRect = activeTa.getBoundingClientRect();
@@ -8286,9 +8431,16 @@ if (rafId) return;
 rafId = requestAnimationFrame(updateCaretNow);
 }
 
+window.__markProgrammaticScroll = function(ms) {
+var until = Date.now() + (ms || 180);
+if (until > programmaticScrollUntil) programmaticScrollUntil = until;
+};
+
 window.__activateStaticCaret = function(ta, recapture) {
 if (!isTargetTextarea(ta)) return;
+if (activeTa !== ta) typewriterPaused = false;
 activeTa = ta;
+programmaticScrollUntil = Date.now() + 450;
 if (recapture !== false) {
 typewriterAnchorY = null;
 needRecaptureAnchor = true;
@@ -8299,11 +8451,14 @@ scheduleCaretUpdate(false, false);
 document.addEventListener('focusin', function(e) {
 if (isTargetTextarea(e.target)) {
 activeTa = e.target;
+typewriterPaused = false;
 typewriterAnchorY = null;
 needRecaptureAnchor = true;
+programmaticScrollUntil = Date.now() + 450;
 scheduleCaretUpdate(false, false);
 } else {
 activeTa = null;
+typewriterPaused = false;
 typewriterAnchorY = null;
 needRecaptureAnchor = true;
 hideCaret();
@@ -8313,25 +8468,66 @@ hideCaret();
 document.addEventListener('focusout', function() {
 if (activeTa) activeTa.classList.remove('is-selecting');
 activeTa = null;
+typewriterPaused = false;
 typewriterAnchorY = null;
 needRecaptureAnchor = true;
+touchStartY = null;
 hideCaret();
 });
+
+document.addEventListener('touchstart', function(e) {
+if (!activeTa || !e.touches || !e.touches.length) {
+touchStartY = null;
+return;
+}
+touchStartY = e.touches[0].clientY;
+}, { passive: true, capture: true });
+
+document.addEventListener('touchmove', function(e) {
+if (!activeTa || touchStartY === null || !e.touches || !e.touches.length) return;
+if (Math.abs(e.touches[0].clientY - touchStartY) > 6) {
+programmaticScrollUntil = 0;
+typewriterPaused = true;
+typewriterAnchorY = null;
+needRecaptureAnchor = true;
+}
+}, { passive: true, capture: true });
+
+document.addEventListener('wheel', function() {
+if (!activeTa) return;
+programmaticScrollUntil = 0;
+typewriterPaused = true;
+typewriterAnchorY = null;
+needRecaptureAnchor = true;
+}, { passive: true, capture: true });
 
 ['input', 'keydown', 'keyup', 'click', 'mouseup', 'touchend', 'compositionupdate', 'compositionend'].forEach(function(ev) {
 document.addEventListener(ev, function(e) {
 if (activeTa && (e.target === activeTa || ev === 'mouseup' || ev === 'touchend')) {
-if (ev === 'click' || ev === 'mouseup' || ev === 'touchend') {
+if (ev === 'mouseup' || ev === 'touchend') {
+touchStartY = null;
+scheduleCaretUpdate(false, false);
+return;
+}
+if (ev === 'click') {
+typewriterPaused = false;
+typewriterAnchorY = null;
 needRecaptureAnchor = true;
 scheduleCaretUpdate(false, false);
 return;
 }
 if ((ev === 'keydown' || ev === 'keyup') && NAV_KEYS[e.key]) {
+typewriterPaused = false;
+typewriterAnchorY = null;
 needRecaptureAnchor = true;
-scheduleCaretUpdate(false, false);
+scheduleCaretUpdate(false, true);
 return;
 }
 var shouldScroll = (ev === 'input' || ev === 'compositionend');
+if (shouldScroll) {
+typewriterPaused = false;
+programmaticScrollUntil = Date.now() + 180;
+}
 scheduleCaretUpdate(shouldScroll, false);
 }
 }, true);
@@ -8343,22 +8539,26 @@ scheduleCaretUpdate(false, false);
 }
 });
 
-document.addEventListener('scroll', function() {
+document.addEventListener('scroll', function(e) {
 if (!activeTa) return;
+var scrollBox = document.getElementById('page-memo');
+if (e.target && e.target !== scrollBox && e.target !== document && e.target !== window) return;
 if (Date.now() > programmaticScrollUntil) {
+typewriterPaused = true;
+typewriterAnchorY = null;
 needRecaptureAnchor = true;
 }
 scheduleCaretUpdate(false, false);
 }, true);
 
 window.addEventListener('resize', function() {
-if (activeTa) scheduleCaretUpdate(false, true);
+if (activeTa) scheduleCaretUpdate(false, !typewriterPaused);
 });
 
 if (window.visualViewport) {
 window.visualViewport.addEventListener('resize', function() {
 if (activeTa && document.activeElement === activeTa) {
-scheduleCaretUpdate(false, true);
+scheduleCaretUpdate(false, !typewriterPaused);
 }
 });
 }
