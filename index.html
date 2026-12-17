@@ -51,7 +51,6 @@
 --inside-label-color: #d7cceb;
 
 /* 선택 병합(merge) 파란 테두리 */
---merge-candidate-border: #93c5fd;
 --merge-selected-border: #1d4ed8;
 --merge-selected-glow: rgba(29, 78, 216, 0.16);
 
@@ -96,7 +95,6 @@ body.dark-mode {
 --inside-text: #e6e0f5;
 --inside-label-color: #cabce6;
 
---merge-candidate-border: rgba(96, 165, 250, 0.5);
 --merge-selected-border: #3b82f6;
 --merge-selected-glow: rgba(59, 130, 246, 0.28);
 
@@ -1031,13 +1029,48 @@ transition: color 0.25s ease, opacity 0.14s ease;
 color: var(--inside-text);
 }
 
+/* 하단 글상자 기본 접힘 상태 (상단 빈 글상자 높이로 제한 · 접힘 아이콘 없음) */
+.bottom-note-shell.is-collapsed .bottom-note-box {
+cursor: pointer;
+}
+
+.bottom-note-shell.is-collapsed .bottom-note-grow-wrap {
+max-height: max(224px, calc(52vh - 36px));
+max-height: max(224px, calc(52dvh - 36px));
+overflow: hidden;
+}
+
+.bottom-note-shell.is-collapsed.is-overflowing .bottom-note-grow-wrap {
+-webkit-mask-image: linear-gradient(
+to bottom,
+#000 0%,
+#000 calc(100% - (var(--note-font-size) * 4.5)),
+rgba(0, 0, 0, 0.35) calc(100% - (var(--note-font-size) * 2.2)),
+transparent calc(100% - (var(--note-font-size) * 0.4)),
+transparent 100%
+);
+mask-image: linear-gradient(
+to bottom,
+#000 0%,
+#000 calc(100% - (var(--note-font-size) * 4.5)),
+rgba(0, 0, 0, 0.35) calc(100% - (var(--note-font-size) * 2.2)),
+transparent calc(100% - (var(--note-font-size) * 0.4)),
+transparent 100%
+);
+}
+
+.bottom-note-shell.is-collapsed .bottom-note-textarea {
+pointer-events: none;
+user-select: none;
+-webkit-user-select: none;
+}
+
 /* 하단 글상자 선택 병합(merge) 모드 */
 .bottom-boxes-stack.merge-mode .bottom-note-shell {
 cursor: pointer;
 }
 
 .bottom-boxes-stack.merge-mode .bottom-note-box {
-border: 2px solid var(--merge-candidate-border) !important;
 cursor: pointer;
 }
 
@@ -1182,7 +1215,6 @@ will-change: transform;
 body.dark-mode .fake-caret {
 background-color: #429bff;
 }
-
 /* =========================
 PAGE 2: 목록 (독서노트 첫페이지 - 달력 제거)
 ========================= */
@@ -1880,6 +1912,11 @@ min-height: max(180px, calc(46vh - 32px));
 min-height: max(180px, calc(46dvh - 32px));
 }
 
+.bottom-note-shell.is-collapsed .bottom-note-grow-wrap {
+max-height: max(180px, calc(46vh - 32px));
+max-height: max(180px, calc(46dvh - 32px));
+}
+
 .bottom-note-box {
 padding: 0.75rem 0.9rem;
 }
@@ -2170,6 +2207,7 @@ font-size: 0.94rem;
 <div class="guide-group">
 <div class="guide-group-title">본문 &amp; 목록</div>
 <div class="guide-line"><span class="guide-key">down</span> → 상단 글을 하단으로 내리고 복구금고에 저장 (앱 재실행 시 자동 내림)</div>
+<div class="guide-line">하단 글상자는 기본 접힌 상태로 표시 (1회 클릭: 전체 보기 / 2회 클릭: 수정)</div>
 <div class="guide-line"><span class="guide-key">merge</span> → 하단 글상자 여러 개를 선택해 하나로 병합</div>
 <div class="guide-line">목록의 <span class="guide-key">수정</span> → 제목 변경, <span class="guide-key">합</span> → 목록 병합, <span class="guide-key">이동</span> → 순서 변경</div>
 <div class="guide-line">데스크톱에서 상단 글상자 양끝 드래그로 너비 조절 (더블클릭 시 초기화)</div>
@@ -2507,6 +2545,8 @@ var activeFolderId = '';
 /* 본문 페이지 상태 */
 var midEditorIsInside = false;
 var blockSideState = {};
+var expandedBlockIds = {};
+var editableBlockId = null;
 var isNoteMergeMode = false;
 var selectedMergeBlockIds = [];
 var activeOpenSwipeShell = null;
@@ -2526,6 +2566,12 @@ var toastTimer = null;
 var layerSettleTimer = null;
 var appInitialized = false;
 var userEditedBeforeInit = false;
+var hasLocalUnsyncedChanges = false;
+var fbLastServerRev = 0;
+var fbLastAppliedSig = '';
+var fbPushInFlight = false;
+var fbPushQueued = false;
+var fbAutoFlushDone = false;
 
 function formatDateStr(d) {
 var y = d.getFullYear();
@@ -2693,14 +2739,17 @@ persistLocalPrefs();
 return found;
 }
 
-function flushActiveTextareaToAppData() {
+function flushActiveTextareaToAppData(onlyIfDirty) {
 var act = document.activeElement;
-if (!act) return;
+if (!act) return false;
+if (onlyIfDirty !== false && !act._isDirty) return false;
 if (typeof midEditorEl !== 'undefined' && act === midEditorEl) {
 var f = getFolderById(activeFolderId);
 if (f) {
 if (midEditorIsInside) f.draftInside = midEditorEl.value;
 else f.draft = midEditorEl.value;
+act._isDirty = false;
+return true;
 }
 } else if (act.classList && act.classList.contains('bottom-note-textarea') && !act.readOnly) {
 var shell = act.closest('.bottom-note-shell');
@@ -2711,11 +2760,13 @@ for (var i = 0; i < f2.blocks.length; i++) {
 if (f2.blocks[i].id === blkId) {
 if (blockSideState[blkId]) f2.blocks[i].insideText = act.value;
 else f2.blocks[i].text = act.value;
-break;
+act._isDirty = false;
+return true;
 }
 }
 }
 }
+return false;
 }
 
 function persistAppData(triggerSync) {
@@ -2725,11 +2776,15 @@ clearTimeout(saveDebounceTimer);
 saveDebounceTimer = null;
 }
 appData.updatedAt = Date.now();
+var diffChanged = false;
 if (!isApplyingRemote && !isWiping && typeof syncLocalStateDiffFromAppData === 'function') {
-syncLocalStateDiffFromAppData(false);
+diffChanged = syncLocalStateDiffFromAppData(false);
+}
+if (diffChanged) {
+hasLocalUnsyncedChanges = true;
 }
 idbSet('mn_app_data', appData);
-if (triggerSync !== false) {
+if (triggerSync !== false && (diffChanged || hasLocalUnsyncedChanges)) {
 scheduleSyncPush();
 }
 }
@@ -2784,21 +2839,25 @@ el.classList.remove('no-transition');
 function goToPage(pageName) {
 if (pageName === currentPage) return;
 
-if (document.activeElement && typeof document.activeElement.blur === 'function') {
-document.activeElement.blur();
-}
-document.body.classList.remove('focus-mid-editor');
-closeAllSwipeShells(null);
-
 if (currentPage === 'memo') {
+var flushedDirty = flushActiveTextareaToAppData(true);
 exitNoteMergeMode(false);
+editableBlockId = null;
+if (flushedDirty || saveDebounceTimer || hasLocalUnsyncedChanges) {
 persistAppData(true);
+}
 } else if (currentPage === 'list') {
 cleanupEmptyEditingFolder();
 resetListEditState();
 } else if (currentPage === 'trash') {
 exitTrashActionMode(false);
 }
+
+if (document.activeElement && typeof document.activeElement.blur === 'function') {
+document.activeElement.blur();
+}
+document.body.classList.remove('focus-mid-editor');
+closeAllSwipeShells(null);
 
 var fromPage = currentPage;
 var layers = {
@@ -2860,6 +2919,8 @@ activeFolderId = folder.id;
 localPrefs.lastActiveFolderId = folder.id;
 persistLocalPrefs();
 restoreSidePrefsForActiveFolder();
+expandedBlockIds = {};
+editableBlockId = null;
 exitNoteMergeMode(false);
 goToPage('memo');
 }
@@ -2981,6 +3042,12 @@ var hlNameModalEl = document.getElementById('hl-name-modal');
 var hlModalTitleEl = document.getElementById('hl-modal-color-title');
 var hlNameInputEl = document.getElementById('hl-name-input');
 var hlColorBoxes = document.querySelectorAll('#hl-palette-wrap .hl-color-box');
+
+function isActivelyTypingIn(el) {
+if (!el || document.activeElement !== el) return false;
+if (el._isDirty) return true;
+return !!(el._lastInputAt && (Date.now() - el._lastInputAt < 1500));
+}
 
 function updateHlPaletteLabels() {
 var labels = Object.assign({}, DEFAULT_HL_LABELS, appData.hlLabels || {});
@@ -3274,17 +3341,32 @@ renderHlBackdrop(backdropEl, ta.value, hitRanges);
 persistAppData(true);
 });
 }
+
 var midShellEl = document.getElementById('mid-editor-shell');
 var midPanelEl = document.getElementById('mid-editor-panel');
 var midFlipBtn = document.getElementById('mid-flip-btn');
 var midSwitchBtn = document.getElementById('mid-switch-btn');
 var SWIPE_REVEAL_W = 96;
 
+function syncCollapsedOverflowState(el) {
+if (!el || !el.classList || !el.classList.contains('bottom-note-textarea')) return;
+var shell = el.closest ? el.closest('.bottom-note-shell') : null;
+var wrap = el.parentElement;
+if (!shell || !wrap) return;
+if (!shell.classList.contains('is-collapsed') || !el.value) {
+shell.classList.remove('is-overflowing');
+return;
+}
+var isOverflow = wrap.scrollHeight > wrap.clientHeight + 2;
+shell.classList.toggle('is-overflowing', isOverflow);
+}
+
 function autoResizeTextarea(el) {
 if (!el) return;
 if (!el.value) {
 el.style.height = '';
 if (el.scrollTop !== 0) el.scrollTop = 0;
+syncCollapsedOverflowState(el);
 return;
 }
 if (el.clientWidth === 0) return;
@@ -3307,6 +3389,7 @@ el.scrollTop = 0;
 if (scrollBox && prevScroll !== null && scrollBox.scrollTop !== prevScroll) {
 scrollBox.scrollTop = prevScroll;
 }
+syncCollapsedOverflowState(el);
 }
 
 function resizeAllBottomBoxes() {
@@ -3515,7 +3598,7 @@ if (e.button !== undefined && e.button !== 0) return;
 
 var curOff = shell._swipeOffset || 0;
 var isMouse = (e.pointerType === 'mouse');
-if (curOff === 0 && textarea) {
+if (curOff === 0 && textarea && !textarea.readOnly) {
 if (isMouse && e.target === textarea) return;
 if (textarea.selectionStart !== textarea.selectionEnd) return;
 if (document.activeElement === textarea) return;
@@ -3654,9 +3737,16 @@ if (!folder) return;
 
 updateMidShellVisuals(folder);
 var expectedVal = midEditorIsInside ? (folder.draftInside || '') : (folder.draft || '');
-if (document.activeElement !== midEditorEl) {
+if (!isActivelyTypingIn(midEditorEl)) {
+if (midEditorEl.value !== expectedVal) {
 midEditorEl.value = expectedVal;
+if (document.activeElement === midEditorEl && typeof window.__activateStaticCaret === 'function') {
+window.__activateStaticCaret(midEditorEl, true);
 }
+}
+midEditorEl._isDirty = false;
+}
+
 midEditorEl._prevVal = midEditorEl.value;
 var expectedHl = midEditorIsInside ? (folder.draftInsideHl || []) : (folder.draftHl || []);
 renderHlBackdrop(midHlBackdropEl, midEditorEl.value, expectedHl);
@@ -3694,6 +3784,45 @@ if (shellEl) shellEl.classList.remove('merge-selected');
 }
 }
 
+function enterBottomBlockEditMode(blkId, shell, ta, clickedTextarea, selStart, selEnd) {
+if (!ta || isNoteMergeMode) return;
+var scrollBox = document.getElementById('page-memo');
+var prevScrollTop = scrollBox ? scrollBox.scrollTop : 0;
+
+editableBlockId = blkId;
+expandedBlockIds[blkId] = true;
+shell.classList.remove('is-collapsed');
+ta.readOnly = false;
+autoResizeTextarea(ta);
+
+if (document.activeElement === ta) {
+ta._switchingToEdit = true;
+ta.blur();
+ta._switchingToEdit = false;
+}
+try {
+ta.focus({ preventScroll: true });
+} catch (err) {
+ta.focus();
+}
+if (scrollBox && scrollBox.scrollTop !== prevScrollTop) {
+scrollBox.scrollTop = prevScrollTop;
+}
+if (clickedTextarea && typeof selStart === 'number') {
+try {
+ta.setSelectionRange(selStart, typeof selEnd === 'number' ? selEnd : selStart);
+} catch (err2) {}
+} else {
+var endPos = (ta.value || '').length;
+try { ta.setSelectionRange(endPos, endPos); } catch (err3) {}
+}
+closeAllSwipeShells(null);
+setFocusedShell(shell);
+if (typeof window.__activateStaticCaret === 'function') {
+window.__activateStaticCaret(ta, true);
+}
+}
+
 function renderBottomBoxes(folder) {
 var stack = document.getElementById('bottom-boxes-stack');
 if (!stack || !folder) return;
@@ -3707,12 +3836,15 @@ blocks.forEach(function(blk) {
 var isInside = !!blockSideState[blk.id];
 var hasInside = Boolean(blk.insideText && blk.insideText.trim() !== '');
 var isSelected = isNoteMergeMode && (selectedMergeBlockIds.indexOf(blk.id) !== -1);
+var isEditingThis = (editableBlockId === blk.id) && !isNoteMergeMode;
+var isExpanded = !!expandedBlockIds[blk.id] || isEditingThis;
 
 var shell = document.createElement('div');
 shell.className = 'swipe-card-shell bottom-note-shell' +
 (isInside ? ' is-inside' : '') +
 (hasInside ? ' has-inside next-front-has-inside' : '') +
-(isSelected ? ' merge-selected' : '');
+(isSelected ? ' merge-selected' : '') +
+(!isExpanded ? ' is-collapsed' : '');
 shell.dataset.blockId = blk.id;
 
 /* 왼쪽 밑면: 오른쪽으로 밀었을 때 보이는 switch / pin */
@@ -3766,10 +3898,12 @@ hlBackdrop.setAttribute('aria-hidden', 'true');
 var ta = document.createElement('textarea');
 ta.className = 'bottom-note-textarea';
 ta.rows = 1;
+ta.readOnly = !isEditingThis;
 ta.spellcheck = false;
 var initText = isInside ? (blk.insideText || '') : (blk.text || '');
 ta.value = initText;
 ta._prevVal = initText;
+ta._isDirty = false;
 mirror.textContent = initText + '\u200b';
 renderHlBackdrop(hlBackdrop, initText, isInside ? (blk.insideHl || []) : (blk.hl || []));
 
@@ -3808,6 +3942,7 @@ var curSideInside = !!blockSideState[liveBlkId];
 var prev = (typeof ta._prevVal === 'string') ? ta._prevVal : (curSideInside ? (pair.blk.insideText || '') : (pair.blk.text || ''));
 var nextHl = adjustHlRangesOnEdit(prev, ta.value, getBlkHl());
 ta._prevVal = ta.value;
+ta._isDirty = false;
 if (curSideInside) {
 pair.blk.insideText = ta.value;
 pair.blk.insideHl = nextHl;
@@ -3838,12 +3973,18 @@ box.classList.toggle('is-crossed', !!pair.blk.crossed);
 }
 
 ta.addEventListener('input', function() {
+if (ta.readOnly) return;
+ta._isDirty = true;
+ta._lastInputAt = Date.now();
 applyTextMacros(ta, toggleBlockCrossed);
 syncBlockValueFromTa();
 });
 
 ta.addEventListener('compositionend', function() {
+if (ta.readOnly) return;
+ta._lastInputAt = Date.now();
 if (applyTextMacros(ta, toggleBlockCrossed)) {
+ta._isDirty = true;
 syncBlockValueFromTa();
 }
 });
@@ -3859,36 +4000,48 @@ tryApplyHighlightSelection(ta, getBlkHl, setBlkHl, hlBackdrop);
 });
 
 ta.addEventListener('click', function(ev) {
+if (ta.readOnly) return;
 handleToggleSymbolClick(ta, shell, ev, syncBlockValueFromTa);
 handleHlClickCheck(ta, shell, getBlkHl, setBlkHl, hlBackdrop);
 });
 
 ta.addEventListener('focus', function() {
-if (isNoteMergeMode) {
-ta.blur();
-return;
-}
+if (isNoteMergeMode || ta.readOnly) return;
 closeAllSwipeShells(null);
 setFocusedShell(shell);
 });
 
 ta.addEventListener('blur', function() {
+if (ta._switchingToEdit) return;
 syncFocusDimLater();
+var wasEditable = !ta.readOnly;
+if (editableBlockId === liveBlkId) editableBlockId = null;
+ta.readOnly = true;
+if (!wasEditable && !ta._isDirty) return;
+
+var hadEdit = !!ta._isDirty || !!saveDebounceTimer;
 var pair = getLivePair();
-if (!pair) return;
+if (!pair) {
+if (saveDebounceTimer) persistAppData(true);
+return;
+}
+if (ta._isDirty) {
 var curSideInside = !!blockSideState[liveBlkId];
 if (curSideInside) pair.blk.insideText = ta.value;
 else pair.blk.text = ta.value;
+ta._isDirty = false;
+}
 var fEmpty = !(pair.blk.text && pair.blk.text.trim() !== '');
 var iEmpty = !(pair.blk.insideText && pair.blk.insideText.trim() !== '');
 if (fEmpty && iEmpty) {
 pair.folder.blocks = pair.folder.blocks.filter(function(b) { return b.id !== liveBlkId; });
 delete blockSideState[liveBlkId];
+delete expandedBlockIds[liveBlkId];
 saveSidePrefs();
 pair.folder.updatedAt = Date.now();
 persistAppData(true);
 renderBottomBoxes(pair.folder);
-} else {
+} else if (hadEdit) {
 persistAppData(true);
 }
 });
@@ -3912,16 +4065,46 @@ swLbl.textContent = nextInside ? (pair.blk.pinned ? 'unpin' : 'pin') : 'switch';
 var nextVal = nextInside ? (pair.blk.insideText || '') : (pair.blk.text || '');
 ta.value = nextVal;
 ta._prevVal = nextVal;
+ta._isDirty = false;
 renderHlBackdrop(hlBackdrop, nextVal, nextInside ? (pair.blk.insideHl || []) : (pair.blk.hl || []));
 autoResizeTextarea(ta);
 });
 });
 
 box.addEventListener('click', function(ev) {
-if (!isNoteMergeMode) return;
+if (shell._suppressClickUntil && Date.now() < shell._suppressClickUntil) return;
+if (Math.abs(shell._swipeOffset || 0) > 4) return;
+
+if (isNoteMergeMode) {
 ev.preventDefault();
 ev.stopPropagation();
 toggleBlockMergeSelect(blk.id, shell);
+return;
+}
+
+/* 1회 클릭: 접힌 글상자 전체 펼치기 (읽기 상태) */
+if (!expandedBlockIds[liveBlkId]) {
+ev.preventDefault();
+ev.stopPropagation();
+closeAllSwipeShells(null);
+expandedBlockIds[liveBlkId] = true;
+shell.classList.remove('is-collapsed');
+ta.readOnly = true;
+autoResizeTextarea(ta);
+return;
+}
+
+/* 2회 클릭: 펼쳐진 글상자를 수정 모드로 전환 */
+if (ta.readOnly) {
+var clickedTa = (ev.target === ta);
+if (clickedTa && ta.selectionStart !== ta.selectionEnd) {
+return;
+}
+var sPos = clickedTa ? ta.selectionStart : null;
+var ePos = clickedTa ? ta.selectionEnd : null;
+ev.stopPropagation();
+enterBottomBlockEditMode(liveBlkId, shell, ta, clickedTa, sPos, ePos);
+}
 });
 
 attachCardSwipe(shell, box, ta, {
@@ -3955,6 +4138,7 @@ saveSidePrefs();
 updateMidShellVisuals(folder);
 midEditorEl.value = midEditorIsInside ? (folder.draftInside || '') : (folder.draft || '');
 midEditorEl._prevVal = midEditorEl.value;
+midEditorEl._isDirty = false;
 renderHlBackdrop(midHlBackdropEl, midEditorEl.value, midEditorIsInside ? (folder.draftInsideHl || []) : (folder.draftHl || []));
 autoResizeTextarea(midEditorEl);
 });
@@ -3973,8 +4157,11 @@ closeAllSwipeShells(null);
 exitNoteMergeMode(true);
 var folder = getFolderById(activeFolderId);
 if (!folder) return;
+if (midEditorEl._isDirty) {
 if (midEditorIsInside) folder.draftInside = midEditorEl.value;
 else folder.draft = midEditorEl.value;
+midEditorEl._isDirty = false;
+}
 
 var frontTxt = (folder.draft || '').trim() ? (folder.draft || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
 var inTxt = (folder.draftInside || '').trim() ? (folder.draftInside || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
@@ -4004,6 +4191,7 @@ delete blockSideState[newBlkId];
 saveSidePrefs();
 midEditorEl.value = '';
 midEditorEl._prevVal = '';
+midEditorEl._isDirty = false;
 renderHlBackdrop(midHlBackdropEl, '', []);
 autoResizeTextarea(midEditorEl);
 updateMidShellVisuals(folder);
@@ -4099,7 +4287,8 @@ shell.classList.contains('is-flipping') ||
 
 function syncFocusDimLater() {
 setTimeout(function() {
-if (isMemoTextarea(document.activeElement)) return;
+var act = document.activeElement;
+if (isMemoTextarea(act) && !act.readOnly) return;
 if (focusedMemoShell && isShellInteracting(focusedMemoShell)) return;
 clearFocusedShell();
 }, 0);
@@ -4112,12 +4301,19 @@ setFocusedShell(midShellEl);
 
 midEditorEl.addEventListener('blur', function() {
 syncFocusDimLater();
+var didChange = false;
+if (midEditorEl._isDirty) {
 var folder = getFolderById(activeFolderId);
 if (folder) {
 if (midEditorIsInside) folder.draftInside = midEditorEl.value;
 else folder.draft = midEditorEl.value;
+didChange = true;
 }
+midEditorEl._isDirty = false;
+}
+if (didChange || saveDebounceTimer) {
 persistAppData(true);
+}
 });
 
 function getMidHl() {
@@ -4140,6 +4336,7 @@ if (!folder) return;
 var prev = (typeof midEditorEl._prevVal === 'string') ? midEditorEl._prevVal : (midEditorIsInside ? (folder.draftInside || '') : (folder.draft || ''));
 var nextHl = adjustHlRangesOnEdit(prev, midEditorEl.value, getMidHl());
 midEditorEl._prevVal = midEditorEl.value;
+midEditorEl._isDirty = false;
 if (midEditorIsInside) {
 folder.draftInside = midEditorEl.value;
 folder.draftInsideHl = nextHl;
@@ -4166,12 +4363,16 @@ updateMidShellVisuals(folder);
 }
 
 midEditorEl.addEventListener('input', function() {
+midEditorEl._isDirty = true;
+midEditorEl._lastInputAt = Date.now();
 applyTextMacros(midEditorEl, toggleMidCrossed);
 syncMidValueFromTa();
 });
 
 midEditorEl.addEventListener('compositionend', function() {
+midEditorEl._lastInputAt = Date.now();
 if (applyTextMacros(midEditorEl, toggleMidCrossed)) {
+midEditorEl._isDirty = true;
 syncMidValueFromTa();
 }
 });
@@ -4197,8 +4398,11 @@ closeAllSwipeShells(null);
 exitNoteMergeMode(true);
 var folder = getFolderById(activeFolderId);
 if (!folder) return;
+if (midEditorEl._isDirty) {
 if (midEditorIsInside) folder.draftInside = midEditorEl.value;
 else folder.draft = midEditorEl.value;
+midEditorEl._isDirty = false;
+}
 
 var frontTxt = (folder.draft || '').trim() ? (folder.draft || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
 var inTxt = (folder.draftInside || '').trim() ? (folder.draftInside || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
@@ -4208,6 +4412,8 @@ if (document.activeElement === midEditorEl) midEditorEl.blur();
 folder.draft = '';
 folder.draftInside = '';
 midEditorEl.value = '';
+midEditorEl._prevVal = '';
+midEditorEl._isDirty = false;
 autoResizeTextarea(midEditorEl);
 updateMidShellVisuals(folder);
 folder.updatedAt = Date.now();
@@ -4237,6 +4443,7 @@ midEditorIsInside = false;
 saveSidePrefs();
 midEditorEl.value = '';
 midEditorEl._prevVal = '';
+midEditorEl._isDirty = false;
 renderHlBackdrop(midHlBackdropEl, '', []);
 autoResizeTextarea(midEditorEl);
 updateMidShellVisuals(folder);
@@ -4257,6 +4464,7 @@ return;
 
 if (!isNoteMergeMode) {
 if (folder.blocks.length < 2) return;
+editableBlockId = null;
 if (document.activeElement && typeof document.activeElement.blur === 'function') {
 document.activeElement.blur();
 }
@@ -4323,6 +4531,7 @@ hasInside = true;
 if (!blk.insideCrossed) allInsideCrossed = false;
 }
 delete blockSideState[blk.id];
+delete expandedBlockIds[blk.id];
 }
 });
 saveSidePrefs();
@@ -4521,6 +4730,7 @@ midEditorIsInside = false;
 saveSidePrefs();
 midEditorEl.value = '';
 midEditorEl._prevVal = '';
+midEditorEl._isDirty = false;
 renderHlBackdrop(midHlBackdropEl, '', []);
 autoResizeTextarea(midEditorEl);
 curFolder.updatedAt = now;
@@ -4535,6 +4745,8 @@ curFolder.draftInsideCrossed = false;
 midEditorIsInside = false;
 saveSidePrefs();
 midEditorEl.value = '';
+midEditorEl._prevVal = '';
+midEditorEl._isDirty = false;
 autoResizeTextarea(midEditorEl);
 curFolder.updatedAt = now;
 persistAppData(true);
@@ -4552,6 +4764,8 @@ if (blkIdx !== -1) {
 var blk = curFolder.blocks.splice(blkIdx, 1)[0];
 var wasInside = !!blockSideState[blk.id];
 delete blockSideState[blk.id];
+delete expandedBlockIds[blk.id];
+if (editableBlockId === blk.id) editableBlockId = null;
 var movedBlkId = generateId('blk');
 if (wasInside) blockSideState[movedBlkId] = true;
 saveSidePrefs();
@@ -4890,7 +5104,7 @@ var tgt = (e.target && e.target.closest) ? e.target : null;
 if (activeOpenSwipeShell && !activeOpenSwipeShell.contains(e.target)) {
 closeSwipeShell(activeOpenSwipeShell, false);
 }
-if (focusedMemoShell && !focusedMemoShell.contains(e.target) && !isMemoTextarea(document.activeElement)) {
+if (focusedMemoShell && !focusedMemoShell.contains(e.target) && !(isMemoTextarea(document.activeElement) && !document.activeElement.readOnly)) {
 clearFocusedShell();
 }
 if (isNoteMergeMode && (!tgt || !tgt.closest('.bottom-note-shell, #btn-merge, .modal-overlay'))) {
@@ -4990,7 +5204,12 @@ if (blk && ((blk.text && blk.text.trim() !== '') || (blk.insideText && blk.insid
 target.blocks.push({
 id: generateId('blk'),
 text: blk.text || '',
-insideText: blk.insideText || ''
+insideText: blk.insideText || '',
+hl: Array.isArray(blk.hl) ? blk.hl : [],
+insideHl: Array.isArray(blk.insideHl) ? blk.insideHl : [],
+crossed: !!blk.crossed,
+insideCrossed: !!blk.insideCrossed,
+pinned: !!blk.pinned
 });
 }
 });
@@ -5807,8 +6026,14 @@ if (parsed && Array.isArray(parsed.folders)) {
 saveSnapshotToVault('JSON 파일 복원 전 자동 백업', true);
 appData.folders = parsed.folders;
 appData.deletedIds = parsed.deletedIds || {};
+if (parsed.hlLabels && typeof parsed.hlLabels === 'object') {
+appData.hlLabels = Object.assign({}, DEFAULT_HL_LABELS, parsed.hlLabels);
+}
 ensureActiveFolderExists();
+expandedBlockIds = {};
+editableBlockId = null;
 syncLocalStateDiffFromAppData(true);
+hasLocalUnsyncedChanges = true;
 appData.updatedAt = Date.now();
 idbSet('mn_app_data', appData);
 pushEncryptedToFirebase();
@@ -6006,7 +6231,7 @@ return Promise.resolve(null);
 }
 
 /* =========================================================
-9. Firebase Firestore 실시간 E2EE 동기화 (초장문 자동 청크 분할 + 3-Way 병합 + 킬스위치)
+9. Firebase Firestore 실시간 E2EE 동기화 (리비전 트랜잭션 + 청크 분할 + 3-Way 병합 + 킬스위치)
 ========================================================= */
 var FS_COLLECTION = 'memo_notes_e2ee';
 var FS_CHUNK_LIMIT = 520000;
@@ -6018,6 +6243,7 @@ var fbScriptsPromise = null;
 var isApplyingRemote = false;
 var isWiping = false;
 var fbInitialSyncReady = false;
+var lastPullCheckAt = 0;
 
 function getActiveFirebaseConfig() {
 if (DEFAULT_FIREBASE_CONFIG && DEFAULT_FIREBASE_CONFIG.apiKey && DEFAULT_FIREBASE_CONFIG.projectId) {
@@ -6289,8 +6515,11 @@ saveSnapshotToVault('복원 직전 자동 백업', true);
 appData.folders = JSON.parse(JSON.stringify(snap.data.folders || []));
 appData.deletedIds = JSON.parse(JSON.stringify(snap.data.deletedIds || {}));
 ensureActiveFolderExists();
+expandedBlockIds = {};
+editableBlockId = null;
 appData.updatedAt = Date.now();
 syncLocalStateDiffFromAppData(true);
+hasLocalUnsyncedChanges = true;
 idbSet('mn_app_data', appData);
 renderMemoPage();
 renderFoldersList();
@@ -6323,6 +6552,9 @@ if (l === r) {
 var chosenSame = (l === '') ? '' : (rTime >= lTime ? rRaw : lRaw);
 mnSyncBaseValues[key] = chosenSame;
 mnFieldVectors[key] = mergedVC;
+if (l === '') {
+mnExplicitDeleteFlags[key] = Boolean(localExplicitEmpty || remoteExplicitEmpty);
+}
 return { value: chosenSame, vc: mergedVC, isCombined: false, deferred: false };
 }
 if (sameDevice) {
@@ -6331,6 +6563,7 @@ var useRemSame = (cmpSame === -1) || (cmpSame === 0 && rTime > lTime);
 var chosenDev = useRemSame ? rRaw : lRaw;
 mnSyncBaseValues[key] = chosenDev;
 mnFieldVectors[key] = mergedVC;
+mnExplicitDeleteFlags[key] = useRemSame ? Boolean(remoteExplicitEmpty && !r) : Boolean(localExplicitEmpty && !l);
 return { value: chosenDev, vc: mergedVC, isCombined: false, deferred: false };
 }
 var lastLocalEdit = mnLastLocalEditTimeByKey[key] || 0;
@@ -6401,12 +6634,25 @@ return { value: lRaw, vc: mergedVC, isCombined: true, deferred: false };
 }
 
 if (!l && r) {
+if (localExplicitEmpty && lTime > rTime) {
+mnExplicitDeleteFlags[key] = true;
+mnSyncBaseValues[key] = '';
+mnFieldVectors[key] = mergedVC;
+return { value: '', vc: mergedVC, isCombined: true, deferred: false };
+}
 mnExplicitDeleteFlags[key] = false;
 mnSyncBaseValues[key] = rRaw;
 mnFieldVectors[key] = mergedVC;
 return { value: rRaw, vc: mergedVC, isCombined: false, deferred: false };
 }
 if (l && !r) {
+if (remoteExplicitEmpty && rTime > lTime) {
+saveSnapshotToVault('동기화 삭제 반영 전 자동 백업', true);
+mnExplicitDeleteFlags[key] = true;
+mnSyncBaseValues[key] = '';
+mnFieldVectors[key] = mergedVC;
+return { value: '', vc: mergedVC, isCombined: false, deferred: false };
+}
 mnExplicitDeleteFlags[key] = false;
 mnSyncBaseValues[key] = lRaw;
 mnFieldVectors[key] = mergedVC;
@@ -6577,6 +6823,7 @@ vc: cloneVC(vc2)
 if (anyChanged || forceAll) {
 persistCausalSyncMeta();
 }
+return anyChanged;
 }
 
 function ensureInitialCausalState() {
@@ -6642,7 +6889,7 @@ return;
 delete nextDeleted[id];
 var getTxt = function(field) {
 var e = mnLocalStateStore['folder_text:' + id + ':' + field];
-return (e && typeof e.v === 'string') ? e.v : '';
+return (e && !e.x && typeof e.v === 'string') ? e.v : '';
 };
 var bMap = blocksByFolder[id] || {};
 var cMap = (meta.crossedBlocks && typeof meta.crossedBlocks === 'object') ? meta.crossedBlocks : {};
@@ -6711,7 +6958,12 @@ var sameDevice = Boolean(senderDeviceId && senderDeviceId === myDeviceId);
 var needPush = false;
 var anyDeferred = false;
 
-Object.keys(remoteEntries).forEach(function(key) {
+var remoteKeys = Object.keys(remoteEntries).sort(function(a, b) {
+var am = (a.indexOf('folder_meta:') === 0) ? 1 : 0;
+var bm = (b.indexOf('folder_meta:') === 0) ? 1 : 0;
+return am - bm;
+});
+remoteKeys.forEach(function(key) {
 var rawRem = remoteEntries[key];
 if (!rawRem || typeof rawRem !== 'object') return;
 var remVal = rawRem.v;
@@ -6740,14 +6992,18 @@ needPush = true;
 mnFieldVectors[key] = finalVC;
 }
 mnFieldTimestamps[key] = nextTs;
+var nextExpEmpty = (res.value.trim() === '') && Boolean(mnExplicitDeleteFlags[key]);
+var nextAuthor = res.isCombined
+? myDeviceId
+: ((res.value === remStr && !sameDevice && (remTs >= locTs || !locEntry)) ? (rawRem.d || senderDeviceId || myDeviceId) : ((locEntry && locEntry.d) || myDeviceId));
 mnLocalStateStore[key] = {
 v: res.value,
 t: nextTs,
-d: myDeviceId,
-x: res.value.trim() === '' && Boolean(mnExplicitDeleteFlags[key]),
+d: nextAuthor,
+x: nextExpEmpty,
 vc: cloneVC(finalVC)
 };
-if (res.value !== remStr) needPush = true;
+if (res.value !== remStr || nextExpEmpty !== remExpEmpty) needPush = true;
 return;
 }
 
@@ -6787,10 +7043,10 @@ saveSnapshotToVault('동기화 목록 삭제 반영 전 자동 백업', true);
 nextMeta = JSON.parse(JSON.stringify(remMeta));
 } else {
 if (locMeta.deleted && !remMeta.deleted) {
-nextMeta = JSON.parse(JSON.stringify(remMeta));
+nextMeta = (remTs >= locTs) ? JSON.parse(JSON.stringify(remMeta)) : JSON.parse(JSON.stringify(locMeta));
 metaChangedPush = true;
 } else if (!locMeta.deleted && remMeta.deleted) {
-nextMeta = JSON.parse(JSON.stringify(locMeta));
+nextMeta = (remTs >= locTs) ? JSON.parse(JSON.stringify(remMeta)) : JSON.parse(JSON.stringify(locMeta));
 metaChangedPush = true;
 } else if (locMeta.deleted && remMeta.deleted) {
 nextMeta = { id: locMeta.id, deleted: true, deletedAt: Math.max(locMeta.deletedAt || 0, remMeta.deletedAt || 0) };
@@ -6800,7 +7056,14 @@ var lose = (remTs > locTs) ? locMeta : remMeta;
 var orderSet = {};
 var mergedOrder = [];
 (win.blockOrder || []).concat(lose.blockOrder || []).forEach(function(bid) {
-if (bid && !orderSet[bid]) { orderSet[bid] = true; mergedOrder.push(bid); }
+if (!bid || orderSet[bid]) return;
+var tEnt = mnLocalStateStore['blk_text:' + win.id + ':' + bid];
+var iEnt = mnLocalStateStore['blk_inside:' + win.id + ':' + bid];
+var tDel = tEnt && tEnt.x && (!tEnt.v || tEnt.v.trim() === '');
+var iDel = iEnt && iEnt.x && (!iEnt.v || iEnt.v.trim() === '');
+if (tDel && (iDel || !iEnt)) return;
+orderSet[bid] = true;
+mergedOrder.push(bid);
 });
 var mergedCrossed = Object.assign({}, lose.crossedBlocks || {}, win.crossedBlocks || {});
 var mergedHlBlocks = Object.assign({}, lose.hlBlocks || {}, win.hlBlocks || {});
@@ -6863,11 +7126,35 @@ return { changed: changed, needPush: needPush, deferred: anyDeferred };
 function refreshUIAfterRemoteSync() {
 ensureActiveFolderExists();
 if (currentPage === 'memo') {
+if (isNoteMergeMode) return;
 var act = document.activeElement;
-var editingBottom = act && act.classList && act.classList.contains('bottom-note-textarea');
-if (!editingBottom && !isNoteMergeMode) {
-renderMemoPage();
+var editingBottom = act && act.classList && act.classList.contains('bottom-note-textarea') && !act.readOnly;
+if (editingBottom && isActivelyTypingIn(act)) {
+var folder = getFolderById(activeFolderId);
+if (folder) {
+updateMidShellVisuals(folder);
+var expectedVal = midEditorIsInside ? (folder.draftInside || '') : (folder.draft || '');
+if (midEditorEl.value !== expectedVal) {
+midEditorEl.value = expectedVal;
+midEditorEl._prevVal = expectedVal;
+midEditorEl._isDirty = false;
+var expectedHl = midEditorIsInside ? (folder.draftInsideHl || []) : (folder.draftHl || []);
+renderHlBackdrop(midHlBackdropEl, expectedVal, expectedHl);
+autoResizeTextarea(midEditorEl);
 }
+}
+return;
+}
+if (editingBottom && !isActivelyTypingIn(act)) {
+act._isDirty = false;
+var folderNow = getFolderById(activeFolderId);
+var stillExists = folderNow && Array.isArray(folderNow.blocks) && folderNow.blocks.some(function(b) {
+return b && b.id === editableBlockId;
+});
+if (!stillExists) editableBlockId = null;
+act.blur();
+}
+renderMemoPage();
 } else if (currentPage === 'list') {
 if (!editingFolderId) renderFoldersList();
 } else if (currentPage === 'trash') {
@@ -6875,14 +7162,15 @@ if (!trashActionMode) renderTrashPage();
 }
 }
 
-/* 대용량 암호문 Firestore 청크 읽기/쓰기 헬퍼 */
+/* 대용량 암호문 Firestore 청크 읽기/쓰기 + 리비전 트랜잭션 헬퍼 */
 function hydrateRemoteEnvelope(docRef, rawEnv) {
 if (!rawEnv || !rawEnv.chunked) return Promise.resolve(rawEnv);
 var count = Number(rawEnv.chunkCount) || 0;
 if (count <= 0) return Promise.resolve(null);
+var prefix = (rawEnv.chunkFmt === 2 && rawEnv.chunkToken) ? (rawEnv.chunkToken + '_') : 'c_';
 var promises = [];
 for (var i = 0; i < count; i++) {
-promises.push(docRef.collection('chunks').doc('c_' + i).get());
+promises.push(docRef.collection('chunks').doc(prefix + i).get());
 }
 return Promise.all(promises).then(function(snaps) {
 var parts = [];
@@ -6896,36 +7184,70 @@ return Object.assign({}, rawEnv, { ct: parts.join('') });
 });
 }
 
-function writeEnvelopeToFirestore(docRef, env) {
+function writeEnvelopeToFirestoreSafe(docRef, env) {
+var preparePromise;
 if (!env || !env.ct || env.ct.length <= FS_CHUNK_LIMIT) {
-return docRef.set(env);
-}
+preparePromise = Promise.resolve(env);
+} else {
 var ctStr = env.ct;
 var total = Math.ceil(ctStr.length / FS_CHUNK_LIMIT);
 var token = generateId('chk');
 var writePromises = [];
 for (var i = 0; i < total; i++) {
 var slice = ctStr.slice(i * FS_CHUNK_LIMIT, (i + 1) * FS_CHUNK_LIMIT);
-writePromises.push(docRef.collection('chunks').doc('c_' + i).set({
+writePromises.push(docRef.collection('chunks').doc(token + '_' + i).set({
 part: slice,
 token: token,
 idx: i
 }));
 }
-return Promise.all(writePromises).then(function() {
-var headerEnv = Object.assign({}, env, {
+preparePromise = Promise.all(writePromises).then(function() {
+return Object.assign({}, env, {
 ct: '',
 chunked: true,
+chunkFmt: 2,
 chunkCount: total,
 chunkToken: token
 });
-return docRef.set(headerEnv);
+});
+}
+
+return preparePromise.then(function(headerEnv) {
+var db = fbApp.firestore();
+return db.runTransaction(function(tx) {
+return tx.get(docRef).then(function(snap) {
+var serverData = snap.exists ? snap.data() : null;
+var serverRev = (serverData && Number(serverData.rev)) ? Number(serverData.rev) : 0;
+if (serverData && serverData.by && serverData.by !== myDeviceId) {
+var serverSig = (serverData.by || '') + ':' + (serverData.ts || 0) + ':' + serverRev;
+var hasUnseenRev = (serverRev > fbLastServerRev);
+var hasUnseenLegacy = (serverRev === 0 && serverSig !== fbLastAppliedSig);
+if (hasUnseenRev || hasUnseenLegacy) {
+return { conflict: true, serverData: serverData };
+}
+}
+var nextRev = Math.max(serverRev, fbLastServerRev) + 1;
+var finalEnv = Object.assign({}, headerEnv, { rev: nextRev });
+tx.set(docRef, finalEnv);
+return { conflict: false, rev: nextRev, ts: finalEnv.ts };
+});
+});
 });
 }
 
 function applyRemoteEnvelopeSafely(rawEnv, pushMergedBack) {
 if (!rawEnv || isWiping) return Promise.resolve();
+var incomingRev = Number(rawEnv.rev) || 0;
+var sig = (rawEnv.by || '') + ':' + (rawEnv.ts || 0) + ':' + incomingRev;
+if (incomingRev > fbLastServerRev) {
+fbLastServerRev = incomingRev;
+}
+if (!pushMergedBack && sig && sig === fbLastAppliedSig) {
+setSyncStatus('connected', '연결됨');
+return Promise.resolve();
+}
 if (rawEnv.by === myDeviceId && !pushMergedBack) {
+fbLastAppliedSig = sig;
 setSyncStatus('connected', '연결됨');
 return Promise.resolve();
 }
@@ -6948,12 +7270,14 @@ setSyncStatus('connected', '연결됨');
 return;
 }
 var remoteEntries = (plainObj.syncFormat === 'causal-3way-v1' && plainObj.entries) ? plainObj.entries : {};
-flushActiveTextareaToAppData();
+var flushedDirty = flushActiveTextareaToAppData(true);
+if (flushedDirty || saveDebounceTimer) {
 if (saveDebounceTimer) {
 clearTimeout(saveDebounceTimer);
 saveDebounceTimer = null;
 }
 syncLocalStateDiffFromAppData(false);
+}
 isApplyingRemote = true;
 var mergeRes = { changed: false, needPush: false, deferred: false };
 try {
@@ -6970,14 +7294,21 @@ if (mergeRes.deferred) {
 mnPendingDeferredEnv = env;
 if (mnDeferredRetryTimer) clearTimeout(mnDeferredRetryTimer);
 mnDeferredRetryTimer = setTimeout(function() {
+mnDeferredRetryTimer = null;
 var retryEnv = mnPendingDeferredEnv;
 mnPendingDeferredEnv = null;
-if (retryEnv && !isWiping && !localPrefs.airplaneMode) {
+if (!isWiping && !localPrefs.airplaneMode) {
+if (fbApp && fbCurrentDocId) {
+pullLatestFromFirebase(true);
+} else if (retryEnv) {
 applyRemoteEnvelopeSafely(retryEnv, true);
 }
-}, 1650);
 }
-if (mergeRes.needPush) {
+}, 1650);
+return;
+}
+fbLastAppliedSig = sig;
+if (mergeRes.needPush || hasLocalUnsyncedChanges) {
 return pushEncryptedToFirebase();
 }
 });
@@ -6988,14 +7319,19 @@ function executeRemoteKillWipe() {
 if (isWiping) return;
 isWiping = true;
 detachFirebaseListener();
-appData = { folders: [], deletedIds: {}, updatedAt: 0 };
+appData = { folders: [], deletedIds: {}, hlLabels: Object.assign({}, DEFAULT_HL_LABELS), updatedAt: 0 };
 mnFieldVectors = {};
 mnFieldTimestamps = {};
 mnSyncBaseValues = {};
 mnExplicitDeleteFlags = {};
 mnLocalStateStore = {};
 mnLastLocalEditTimeByKey = {};
+fbLastServerRev = 0;
+fbLastAppliedSig = '';
+hasLocalUnsyncedChanges = false;
 activeFolderId = '';
+expandedBlockIds = {};
+editableBlockId = null;
 localPrefs.lastActiveFolderId = '';
 persistLocalPrefs();
 resetListEditState();
@@ -7022,19 +7358,59 @@ var existing = window.firebase.apps.filter(function(a) { return a.name === appNa
 return existing || window.firebase.initializeApp(cfg, appName);
 }
 
+function pullLatestFromFirebase(force) {
+if (localPrefs.airplaneMode || isWiping || !fbApp || !fbCurrentDocId || !fbCurrentKeyObj || !fbInitialSyncReady) {
+return Promise.resolve();
+}
+var now = Date.now();
+if (!force && (now - lastPullCheckAt < 2200)) return Promise.resolve();
+lastPullCheckAt = now;
+var docRef = fbApp.firestore().collection(FS_COLLECTION).doc(fbCurrentDocId);
+return docRef.get().then(function(doc) {
+if (isWiping) return;
+if (!doc.exists) {
+if (hasLocalUnsyncedChanges) return pushEncryptedToFirebase();
+return;
+}
+var data = doc.data();
+var sig = (data.by || '') + ':' + (data.ts || 0) + ':' + (Number(data.rev) || 0);
+if (!force && sig === fbLastAppliedSig) {
+if (hasLocalUnsyncedChanges) return pushEncryptedToFirebase();
+return;
+}
+return applyRemoteEnvelopeSafely(data, false);
+}).catch(function() {});
+}
+
+function runAutoFlushOnceAfterSync() {
+if (fbAutoFlushDone) return;
+fbAutoFlushDone = true;
+if (userEditedBeforeInit || midEditorEl._isDirty || isActivelyTypingIn(midEditorEl)) return;
+var flushed = autoFlushDraftsBeforeRender();
+if (flushed) {
+persistAppData(true);
+if (currentPage === 'memo') renderMemoPage();
+}
+}
+
 function connectFirebaseSync(forcePushAfterMerge) {
 detachFirebaseListener();
+fbLastServerRev = 0;
+fbLastAppliedSig = '';
 if (localPrefs.airplaneMode) {
 setSyncStatus('airplane', '비행기 모드');
+runAutoFlushOnceAfterSync();
 return Promise.resolve();
 }
 var cfg = getActiveFirebaseConfig();
 if (!cfg) {
 setSyncStatus('', '서버 미설정');
+runAutoFlushOnceAfterSync();
 return Promise.resolve();
 }
 if (!fbSettings.roomId || !fbSettings.e2eePassword) {
 setSyncStatus('', '대기 중');
+runAutoFlushOnceAfterSync();
 return Promise.resolve();
 }
 if (mnLastSyncedRoomId && mnLastSyncedRoomId !== fbSettings.roomId) {
@@ -7051,6 +7427,7 @@ fbCurrentKeyObj = results[1];
 fbCurrentDocId = deriveRoomHash(fbSettings.roomId, fbSettings.e2eePassword);
 if (!sdkOk || !window.firebase) {
 setSyncStatus('error', '오프라인');
+runAutoFlushOnceAfterSync();
 return;
 }
 fbApp = getOrInitFirebaseApp(cfg);
@@ -7059,10 +7436,12 @@ return docRef.get().then(function(initialDoc) {
 if (isWiping) return;
 if (!initialDoc.exists) {
 fbInitialSyncReady = true;
+runAutoFlushOnceAfterSync();
 return pushEncryptedToFirebase();
 }
 return applyRemoteEnvelopeSafely(initialDoc.data(), true).then(function() {
 fbInitialSyncReady = true;
+runAutoFlushOnceAfterSync();
 if (forcePushAfterMerge && !isWiping) {
 return pushEncryptedToFirebase();
 }
@@ -7075,6 +7454,14 @@ fbUnsubscribe = docRef.onSnapshot(function(doc) {
 if (isWiping) return;
 if (isFirstSnap) {
 isFirstSnap = false;
+if (doc.exists) {
+var d = doc.data();
+var s = (d.by || '') + ':' + (d.ts || 0) + ':' + (Number(d.rev) || 0);
+if (s !== fbLastAppliedSig) {
+applyRemoteEnvelopeSafely(d, false);
+return;
+}
+}
 setSyncStatus('connected', '연결됨');
 return;
 }
@@ -7090,13 +7477,24 @@ setSyncStatus('error', '권한/네트워크 오류');
 });
 }).catch(function() {
 setSyncStatus('error', '연결 실패');
+runAutoFlushOnceAfterSync();
 });
 }
 
-function pushEncryptedToFirebase() {
+function pushEncryptedToFirebase(retryCount) {
 if (localPrefs.airplaneMode || isApplyingRemote || isWiping || !fbApp || !fbCurrentKeyObj || !fbCurrentDocId) {
 return Promise.resolve();
 }
+if (mnDeferredRetryTimer) {
+fbPushQueued = true;
+return Promise.resolve();
+}
+if (fbPushInFlight) {
+fbPushQueued = true;
+return Promise.resolve();
+}
+fbPushInFlight = true;
+var attempt = retryCount || 0;
 syncLocalStateDiffFromAppData(false);
 var payload = {
 syncFormat: 'causal-3way-v1',
@@ -7104,13 +7502,33 @@ entries: mnLocalStateStore,
 updatedAt: appData.updatedAt || Date.now()
 };
 var docRef = fbApp.firestore().collection(FS_COLLECTION).doc(fbCurrentDocId);
+var pushTs = getNextLogicalTimestamp();
+
 return encryptObject(payload, fbCurrentKeyObj).then(function(env) {
 env.by = myDeviceId;
-env.ts = getNextLogicalTimestamp();
-return writeEnvelopeToFirestore(docRef, env);
-}).then(function() {
+env.ts = pushTs;
+return writeEnvelopeToFirestoreSafe(docRef, env);
+}).then(function(res) {
+fbPushInFlight = false;
+if (res && res.conflict && res.serverData) {
+return applyRemoteEnvelopeSafely(res.serverData, false).then(function() {
+if (attempt < 3 && !isWiping && !localPrefs.airplaneMode) {
+return pushEncryptedToFirebase(attempt + 1);
+}
+});
+}
+if (res && !res.conflict) {
+fbLastServerRev = res.rev;
+fbLastAppliedSig = myDeviceId + ':' + res.ts + ':' + res.rev;
+hasLocalUnsyncedChanges = false;
 setSyncStatus('connected', '동기화됨');
+}
+if (fbPushQueued) {
+fbPushQueued = false;
+return pushEncryptedToFirebase(0);
+}
 }).catch(function() {
+fbPushInFlight = false;
 setSyncStatus('error', '전송 실패');
 });
 }
@@ -7175,6 +7593,7 @@ return encryptObject({ __killSwitch: true, by: myDeviceId, ts: getNextLogicalTim
 .then(function(env) {
 env.by = myDeviceId;
 env.ts = getNextLogicalTimestamp();
+env.rev = fbLastServerRev + 1;
 return fbApp.firestore().collection(FS_COLLECTION).doc(oldDocId).set(env);
 });
 }).catch(function() {});
@@ -7183,6 +7602,8 @@ sendKillPromise.then(function() {
 detachFirebaseListener();
 fbCurrentKeyObj = null;
 fbCurrentDocId = '';
+fbLastServerRev = 0;
+fbLastAppliedSig = '';
 fbSettings.roomId = generateRandomRoomNumber();
 fbSettings.e2eePassword = generateRandomPassword();
 persistFbSettings();
@@ -7416,27 +7837,28 @@ showToast('연결됨');
 }
 
 window.addEventListener('online', function() {
-if (!localPrefs.airplaneMode && getActiveFirebaseConfig() && !fbUnsubscribe) {
-connectFirebaseSync();
+if (!localPrefs.airplaneMode && getActiveFirebaseConfig()) {
+if (!fbUnsubscribe) connectFirebaseSync();
+else pullLatestFromFirebase(true);
 }
 });
 
 function flushPendingBeforeHide() {
-flushActiveTextareaToAppData();
-var hadPending = false;
+var flushedDirty = flushActiveTextareaToAppData(true);
+var hadPending = flushedDirty;
 if (saveDebounceTimer) {
 clearTimeout(saveDebounceTimer);
 saveDebounceTimer = null;
 hadPending = true;
 }
-var editingNow = isMemoTextarea(document.activeElement);
-if (hadPending || editingNow) {
+if (hadPending) {
 appData.updatedAt = Date.now();
-}
-syncLocalStateDiffFromAppData(false);
+var diffChanged = syncLocalStateDiffFromAppData(false);
+if (diffChanged) hasLocalUnsyncedChanges = true;
 idbSet('mn_app_data', appData);
 persistCausalSyncMeta();
-if ((hadPending || syncPushTimer || editingNow) && !localPrefs.airplaneMode && fbInitialSyncReady) {
+}
+if ((hadPending || syncPushTimer || hasLocalUnsyncedChanges) && !localPrefs.airplaneMode && fbInitialSyncReady) {
 if (syncPushTimer) {
 clearTimeout(syncPushTimer);
 syncPushTimer = null;
@@ -7448,6 +7870,20 @@ pushEncryptedToFirebase();
 document.addEventListener('visibilitychange', function() {
 if (document.visibilityState === 'hidden') {
 flushPendingBeforeHide();
+} else if (document.visibilityState === 'visible') {
+if (!localPrefs.airplaneMode && getActiveFirebaseConfig()) {
+if (!fbUnsubscribe && fbSettings.roomId && fbSettings.e2eePassword) {
+connectFirebaseSync();
+} else {
+pullLatestFromFirebase(false);
+}
+}
+}
+});
+
+window.addEventListener('focus', function() {
+if (!localPrefs.airplaneMode && fbInitialSyncReady && fbUnsubscribe) {
+pullLatestFromFirebase(false);
 }
 });
 
@@ -7469,18 +7905,27 @@ var movedAny = false;
 var sideChanged = false;
 var now = Date.now();
 (appData.folders || []).forEach(function(folder) {
+var frontEnt = mnLocalStateStore['folder_text:' + folder.id + ':draft'];
+var inEnt = mnLocalStateStore['folder_text:' + folder.id + ':draftInside'];
+var frontFromOtherRecent = Boolean(frontEnt && frontEnt.d && frontEnt.d !== myDeviceId && (now - (frontEnt.t || 0) < 300000));
+var inFromOtherRecent = Boolean(inEnt && inEnt.d && inEnt.d !== myDeviceId && (now - (inEnt.t || 0) < 300000));
+if (frontFromOtherRecent || inFromOtherRecent) return;
+
 var frontTxt = (folder.draft || '').trim() ? (folder.draft || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
 var inTxt = (folder.draftInside || '').trim() ? (folder.draftInside || '').replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '') : '';
 if (frontTxt !== '' || inTxt !== '') {
 if (!Array.isArray(folder.blocks)) folder.blocks = [];
 var detId = makeAutoFlushBlockId(folder.id, frontTxt, inTxt);
+var prevTombstone = mnLocalStateStore['blk_text:' + folder.id + ':' + detId];
+var wasPreviouslyDeleted = Boolean(prevTombstone && prevTombstone.x);
+var targetId = wasPreviouslyDeleted ? generateId('blk') : detId;
 var alreadyExists = folder.blocks.some(function(b) {
 return b && (b.id === detId || ((b.text || '') === frontTxt && (b.insideText || '') === inTxt));
 });
 var wasTopInside = !!(localPrefs.midSideByFolder && localPrefs.midSideByFolder[folder.id]);
 if (!alreadyExists) {
 folder.blocks.push({
-id: detId,
+id: targetId,
 text: frontTxt,
 insideText: inTxt,
 hl: Array.isArray(folder.draftHl) ? folder.draftHl : [],
@@ -7489,7 +7934,7 @@ crossed: !!folder.draftCrossed,
 insideCrossed: !!folder.draftInsideCrossed
 });
 if (wasTopInside) {
-blockSideState[detId] = true;
+blockSideState[targetId] = true;
 sideChanged = true;
 }
 }
@@ -7541,6 +7986,8 @@ if (bgClrRaw) isBgCleared = (JSON.parse(bgClrRaw) === true);
 if (appData.folders.length > 0) {
 ensureActiveFolderExists();
 restoreSidePrefsForActiveFolder();
+expandedBlockIds = {};
+editableBlockId = null;
 applyLocalPrefsToDOM();
 renderMemoPage();
 }
@@ -7611,15 +8058,15 @@ restoreSidePrefsForActiveFolder();
 ensureInitialCausalState();
 
 if (lsNewer || userEditedBeforeInit) {
-flushActiveTextareaToAppData();
+flushActiveTextareaToAppData(true);
 syncLocalStateDiffFromAppData(false);
 idbSet('mn_app_data', appData);
 }
 
-var flushed = !userEditedBeforeInit ? autoFlushDraftsBeforeRender() : false;
 appInitialized = true;
-if (flushed) {
-persistAppData(false);
+var willSyncOnline = !localPrefs.airplaneMode && !!getActiveFirebaseConfig() && !!fbSettings.roomId && !!fbSettings.e2eePassword;
+if (!willSyncOnline) {
+runAutoFlushOnceAfterSync();
 }
 
 mnLastSyncedRoomId = fbSettings.roomId || '';
@@ -7648,11 +8095,11 @@ initLocalBackupHandle();
 
 setTimeout(function() {
 connectFirebaseSync();
-}, 1000);
+}, 250);
 });
 }
 
-/* 안 깜빡이는 가짜 입력 커서 추적 + 타자기 뷰포트 유지 */
+/* 안 깜빡이는 가짜 입력 커서 추적 + 커서 클릭 위치 기준 타자기 모드 */
 (function initStaticFakeCaret() {
 var caretEl = document.createElement('div');
 caretEl.className = 'fake-caret';
@@ -7677,9 +8124,18 @@ var MIRROR_PROPS = [
 'lineHeight', 'textTransform', 'textIndent', 'wordBreak', 'overflowWrap', 'whiteSpace'
 ];
 
+var NAV_KEYS = {
+ArrowUp: true, ArrowDown: true, ArrowLeft: true, ArrowRight: true,
+PageUp: true, PageDown: true, Home: true, End: true
+};
+
 var activeTa = null;
 var rafId = null;
 var pendingTypewriterScroll = false;
+var pendingViewportFit = false;
+var typewriterAnchorY = null;
+var needRecaptureAnchor = true;
+var programmaticScrollUntil = 0;
 
 function isTargetTextarea(el) {
 return !!(el && !el.readOnly && el.classList &&
@@ -7690,34 +8146,21 @@ function hideCaret() {
 caretEl.style.display = 'none';
 }
 
-function adjustTypewriterViewport(ta, innerY, caretH) {
-if (currentPage !== 'memo') return;
-var vv = window.visualViewport;
-var vvTop = vv ? vv.offsetTop : 0;
-var vvHeight = vv ? vv.height : window.innerHeight;
-var taRect = ta.getBoundingClientRect();
-var caretTopVP = taRect.top + innerY;
-var caretBottomVP = caretTopVP + caretH;
-
-/* 상단·하단 모두 배경은 고정하고 페이지 내 글만 타자기 스크롤 */
-var scrollBox = document.getElementById('page-memo');
-if (!scrollBox) return;
-var anchorY = vvTop + Math.round(vvHeight * 0.48);
-var topMargin = vvTop + 68;
-
-if (caretBottomVP > anchorY) {
-scrollBox.scrollTop += Math.round(caretBottomVP - anchorY);
-} else if (caretTopVP < topMargin) {
-scrollBox.scrollTop = Math.max(0, scrollBox.scrollTop - Math.round(topMargin - caretTopVP));
-}
+function setScrollTopProgrammatic(scrollBox, nextTop) {
+var clamped = Math.max(0, Math.round(nextTop));
+if (Math.abs(scrollBox.scrollTop - clamped) < 1) return;
+programmaticScrollUntil = Date.now() + 120;
+scrollBox.scrollTop = clamped;
 }
 
 function updateCaretNow() {
 rafId = null;
 var doScroll = pendingTypewriterScroll;
+var doViewportFit = pendingViewportFit;
 pendingTypewriterScroll = false;
+pendingViewportFit = false;
 
-if (!activeTa || document.activeElement !== activeTa || !document.body.contains(activeTa)) {
+if (!activeTa || document.activeElement !== activeTa || !document.body.contains(activeTa) || activeTa.readOnly) {
 if (activeTa) activeTa.classList.remove('is-selecting');
 hideCaret();
 return;
@@ -7757,9 +8200,65 @@ var caretH = Math.round(fontSize * 1.38);
 var innerX = relLeft - activeTa.scrollLeft;
 var innerY = relTop + (mkRect.height ? (mkRect.height - caretH) / 2 : 0) - activeTa.scrollTop;
 
-if (doScroll) {
-adjustTypewriterViewport(activeTa, innerY, caretH);
-innerY = relTop + (mkRect.height ? (mkRect.height - caretH) / 2 : 0) - activeTa.scrollTop;
+if (currentPage === 'memo') {
+var scrollBox = document.getElementById('page-memo');
+if (scrollBox) {
+var vv = window.visualViewport;
+var vvTop = vv ? vv.offsetTop : 0;
+var vvHeight = vv ? vv.height : window.innerHeight;
+var topMargin = 28;
+var bottomMargin = 24;
+var minAnchor = Math.max(topMargin + caretH, 52);
+var maxAnchor = Math.max(minAnchor, vvHeight - bottomMargin);
+
+var taRect = activeTa.getBoundingClientRect();
+var caretTopVP = taRect.top + innerY;
+var caretBottomVP = caretTopVP + caretH;
+
+if (doViewportFit) {
+if (caretBottomVP > vvTop + maxAnchor) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop + (caretBottomVP - (vvTop + maxAnchor)));
+taRect = activeTa.getBoundingClientRect();
+caretTopVP = taRect.top + innerY;
+caretBottomVP = caretTopVP + caretH;
+} else if (caretTopVP < vvTop + topMargin) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop - ((vvTop + topMargin) - caretTopVP));
+taRect = activeTa.getBoundingClientRect();
+caretTopVP = taRect.top + innerY;
+caretBottomVP = caretTopVP + caretH;
+}
+typewriterAnchorY = Math.max(minAnchor, Math.min(maxAnchor, caretBottomVP - vvTop));
+needRecaptureAnchor = false;
+} else if (needRecaptureAnchor || typewriterAnchorY === null) {
+if (!doScroll) {
+if (caretBottomVP > vvTop + maxAnchor) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop + (caretBottomVP - (vvTop + maxAnchor)));
+taRect = activeTa.getBoundingClientRect();
+caretTopVP = taRect.top + innerY;
+caretBottomVP = caretTopVP + caretH;
+} else if (caretTopVP < vvTop + topMargin) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop - ((vvTop + topMargin) - caretTopVP));
+taRect = activeTa.getBoundingClientRect();
+caretTopVP = taRect.top + innerY;
+caretBottomVP = caretTopVP + caretH;
+}
+}
+typewriterAnchorY = Math.max(minAnchor, Math.min(maxAnchor, caretBottomVP - vvTop));
+needRecaptureAnchor = false;
+} else if (doScroll) {
+var targetBottomVP = vvTop + Math.max(minAnchor, Math.min(maxAnchor, typewriterAnchorY));
+var delta = caretBottomVP - targetBottomVP;
+if (Math.abs(delta) >= 2) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop + delta);
+taRect = activeTa.getBoundingClientRect();
+caretTopVP = taRect.top + innerY;
+caretBottomVP = caretTopVP + caretH;
+}
+if (caretTopVP < vvTop + topMargin) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop - ((vvTop + topMargin) - caretTopVP));
+}
+}
+}
 }
 
 if (innerY + caretH < 0 || innerY > activeTa.clientHeight || innerX < -2 || innerX > activeTa.clientWidth + 2) {
@@ -7780,18 +8279,33 @@ caretEl.style.transform = 'translate3d(' + Math.round(x) + 'px, ' + Math.round(y
 caretEl.style.display = 'block';
 }
 
-function scheduleCaretUpdate(withTypewriterScroll) {
+function scheduleCaretUpdate(withTypewriterScroll, withViewportFit) {
 if (withTypewriterScroll) pendingTypewriterScroll = true;
+if (withViewportFit) pendingViewportFit = true;
 if (rafId) return;
 rafId = requestAnimationFrame(updateCaretNow);
 }
 
+window.__activateStaticCaret = function(ta, recapture) {
+if (!isTargetTextarea(ta)) return;
+activeTa = ta;
+if (recapture !== false) {
+typewriterAnchorY = null;
+needRecaptureAnchor = true;
+}
+scheduleCaretUpdate(false, false);
+};
+
 document.addEventListener('focusin', function(e) {
 if (isTargetTextarea(e.target)) {
 activeTa = e.target;
-scheduleCaretUpdate(false);
+typewriterAnchorY = null;
+needRecaptureAnchor = true;
+scheduleCaretUpdate(false, false);
 } else {
 activeTa = null;
+typewriterAnchorY = null;
+needRecaptureAnchor = true;
 hideCaret();
 }
 });
@@ -7799,36 +8313,52 @@ hideCaret();
 document.addEventListener('focusout', function() {
 if (activeTa) activeTa.classList.remove('is-selecting');
 activeTa = null;
+typewriterAnchorY = null;
+needRecaptureAnchor = true;
 hideCaret();
 });
 
 ['input', 'keydown', 'keyup', 'click', 'mouseup', 'touchend', 'compositionupdate', 'compositionend'].forEach(function(ev) {
 document.addEventListener(ev, function(e) {
 if (activeTa && (e.target === activeTa || ev === 'mouseup' || ev === 'touchend')) {
+if (ev === 'click' || ev === 'mouseup' || ev === 'touchend') {
+needRecaptureAnchor = true;
+scheduleCaretUpdate(false, false);
+return;
+}
+if ((ev === 'keydown' || ev === 'keyup') && NAV_KEYS[e.key]) {
+needRecaptureAnchor = true;
+scheduleCaretUpdate(false, false);
+return;
+}
 var shouldScroll = (ev === 'input' || ev === 'compositionend');
-scheduleCaretUpdate(shouldScroll);
+scheduleCaretUpdate(shouldScroll, false);
 }
 }, true);
 });
 
 document.addEventListener('selectionchange', function() {
 if (activeTa && document.activeElement === activeTa) {
-scheduleCaretUpdate(false);
+scheduleCaretUpdate(false, false);
 }
 });
 
 document.addEventListener('scroll', function() {
-if (activeTa) scheduleCaretUpdate(false);
+if (!activeTa) return;
+if (Date.now() > programmaticScrollUntil) {
+needRecaptureAnchor = true;
+}
+scheduleCaretUpdate(false, false);
 }, true);
 
 window.addEventListener('resize', function() {
-if (activeTa) scheduleCaretUpdate(false);
+if (activeTa) scheduleCaretUpdate(false, true);
 });
 
 if (window.visualViewport) {
 window.visualViewport.addEventListener('resize', function() {
 if (activeTa && document.activeElement === activeTa) {
-scheduleCaretUpdate(true);
+scheduleCaretUpdate(false, true);
 }
 });
 }

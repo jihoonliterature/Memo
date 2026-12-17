@@ -1,4 +1,4 @@
-const CACHE_NAME = 'memo-note-cache-v2.2';
+const CACHE_NAME = 'memo-note-cache-v2.4';
 
 const CORE_ASSETS = [
   './',
