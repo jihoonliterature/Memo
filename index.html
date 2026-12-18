@@ -733,7 +733,7 @@ border-radius: 6px;
 overflow: hidden;
 overflow: clip;
 background-color: transparent;
-transition: background-color 0s linear 0.28s, border-color 0.2s ease, box-shadow 0.2s ease;
+transition: background-color 0s linear 0.28s, border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.15s ease;
 }
 
 .swipe-card-shell.is-flipping {
@@ -813,6 +813,15 @@ justify-content: center;
 padding: 0 8px;
 }
 
+.swipe-card-shell:not(.is-inside) .swipe-underlay.is-left-side .swipe-action-btn {
+cursor: grab;
+touch-action: none;
+}
+
+.swipe-card-shell:not(.is-inside) .swipe-underlay.is-left-side .swipe-action-btn:active {
+cursor: grabbing;
+}
+
 .swipe-action-label {
 position: sticky;
 top: 42vh;
@@ -833,6 +842,70 @@ color: var(--note-text-color);
 
 .swipe-card-shell.is-inside .swipe-underlay.is-left-side .swipe-action-btn {
 color: #ffffff;
+}
+
+/* switch 버튼 상하 드래그 순서 변경 스타일 */
+.swipe-card-shell.note-dragging-source {
+opacity: 0.3;
+}
+
+.swipe-card-shell.note-drag-over .mid-editor-panel,
+.swipe-card-shell.note-drag-over .bottom-note-box {
+border-color: var(--accent-color) !important;
+box-shadow: 0 0 0 2px rgba(81, 61, 134, 0.25);
+}
+
+body.dark-mode .swipe-card-shell.note-drag-over .mid-editor-panel,
+body.dark-mode .swipe-card-shell.note-drag-over .bottom-note-box {
+box-shadow: 0 0 0 2px rgba(139, 116, 199, 0.35);
+}
+
+.note-drag-ghost {
+position: fixed;
+z-index: 3000;
+pointer-events: none;
+display: flex;
+align-items: center;
+gap: 10px;
+background: var(--note-panel-bg);
+border: 1.5px solid var(--accent-color);
+border-radius: 6px;
+padding: 0.7rem 1rem;
+box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+opacity: 0.96;
+transform: translateY(-50%);
+overflow: hidden;
+}
+
+.note-drag-ghost.has-inside {
+background: var(--note-panel-bg-inside);
+}
+
+.note-drag-ghost-tag {
+font-family: var(--note-font-family);
+font-size: 0.8rem;
+font-weight: 700;
+color: var(--accent-color);
+flex-shrink: 0;
+}
+
+.note-drag-ghost-text {
+flex: 1;
+min-width: 0;
+font-family: var(--note-font-family);
+font-size: var(--note-font-size);
+line-height: 1.5;
+color: var(--note-text-color);
+display: -webkit-box;
+-webkit-line-clamp: 2;
+-webkit-box-orient: vertical;
+overflow: hidden;
+white-space: pre-wrap;
+word-break: break-word;
+}
+
+.note-drag-ghost-text.is-empty {
+color: var(--sub-text);
 }
 
 .swipe-face {
@@ -1215,6 +1288,7 @@ will-change: transform;
 body.dark-mode .fake-caret {
 background-color: #429bff;
 }
+
 /* =========================
 PAGE 2: 목록 (독서노트 첫페이지 - 달력 제거)
 ========================= */
@@ -2201,8 +2275,8 @@ font-size: 0.94rem;
 </div>
 <div class="guide-group">
 <div class="guide-group-title">글상자 슬라이드</div>
-<div class="guide-line">왼쪽으로 밀기 (<span class="guide-key">inside</span> / <span class="guide-key">out</span>) → 글상자 뒷면 메모 전환 </div>
-<div class="guide-line">오른쪽으로 밀기 (<span class="guide-key">switch</span>) → 다른 목록으로 이동 또는 삭제</div>
+<div class="guide-line">왼쪽으로 밀기 (<span class="guide-key">inside</span> / <span class="guide-key">out</span>) → 글상자 뒷면 메모 전환</div>
+<div class="guide-line">오른쪽으로 밀기 (<span class="guide-key">switch</span>) → 탭 시 다른 목록으로 이동·삭제, 위아래로 끌어 글상자 순서 변경</div>
 </div>
 <div class="guide-group">
 <div class="guide-group-title">본문 &amp; 목록</div>
@@ -3348,6 +3422,315 @@ var midFlipBtn = document.getElementById('mid-flip-btn');
 var midSwitchBtn = document.getElementById('mid-switch-btn');
 var SWIPE_REVEAL_W = 96;
 
+/* switch 버튼 상하 드래그로 글상자 순서 변경 (최상단 글상자 포함) */
+var noteDragState = null;
+var noteDragAutoScrollRaf = null;
+
+function stopNoteDragAutoScroll() {
+if (noteDragAutoScrollRaf) {
+cancelAnimationFrame(noteDragAutoScrollRaf);
+noteDragAutoScrollRaf = null;
+}
+}
+
+function getAllMemoOrderShells() {
+var list = [];
+if (midShellEl) list.push(midShellEl);
+var bottoms = document.querySelectorAll('#bottom-boxes-stack .bottom-note-shell');
+for (var i = 0; i < bottoms.length; i++) {
+list.push(bottoms[i]);
+}
+return list;
+}
+
+function updateNoteDragTarget(clientY) {
+if (!noteDragState) return;
+var shells = getAllMemoOrderShells();
+var targetIdx = noteDragState.hoverIdx;
+var minDist = Infinity;
+
+for (var i = 0; i < shells.length; i++) {
+var sh = shells[i];
+sh.classList.remove('note-drag-over');
+var r = sh.getBoundingClientRect();
+if (clientY >= r.top && clientY <= r.bottom) {
+targetIdx = i;
+minDist = 0;
+} else if (minDist > 0) {
+var cy = (r.top + r.bottom) / 2;
+var d = Math.abs(clientY - cy);
+if (d < minDist) {
+minDist = d;
+targetIdx = i;
+}
+}
+}
+
+noteDragState.hoverIdx = targetIdx;
+if (shells[targetIdx] && targetIdx !== noteDragState.fromIdx) {
+shells[targetIdx].classList.add('note-drag-over');
+}
+}
+
+function stepNoteDragAutoScroll() {
+if (!noteDragState || !noteDragState.isDragging) {
+noteDragAutoScrollRaf = null;
+return;
+}
+var scrollBox = document.getElementById('page-memo');
+if (scrollBox) {
+var y = noteDragState.lastY;
+var vh = window.innerHeight || document.documentElement.clientHeight;
+var edge = 76;
+var speed = 0;
+if (y < edge) {
+speed = -Math.ceil(((edge - y) / edge) * 14);
+} else if (y > vh - edge) {
+speed = Math.ceil(((y - (vh - edge)) / edge) * 14);
+}
+if (speed !== 0) {
+scrollBox.scrollTop = Math.max(0, scrollBox.scrollTop + speed);
+updateNoteDragTarget(y);
+}
+}
+noteDragAutoScrollRaf = requestAnimationFrame(stepNoteDragAutoScroll);
+}
+
+function reorderMemoBoxes(fromIdx, toIdx) {
+if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0) return;
+var folder = getFolderById(activeFolderId);
+if (!folder) return;
+
+flushActiveTextareaToAppData(true);
+if (midEditorEl._isDirty) {
+if (midEditorIsInside) folder.draftInside = midEditorEl.value;
+else folder.draft = midEditorEl.value;
+midEditorEl._isDirty = false;
+}
+
+var blocks = Array.isArray(folder.blocks) ? folder.blocks : [];
+var items = [{
+isTopOrig: true,
+id: null,
+text: folder.draft || '',
+insideText: folder.draftInside || '',
+hl: Array.isArray(folder.draftHl) ? folder.draftHl : [],
+insideHl: Array.isArray(folder.draftInsideHl) ? folder.draftInsideHl : [],
+crossed: !!folder.draftCrossed,
+insideCrossed: !!folder.draftInsideCrossed,
+pinned: false,
+sideInside: !!midEditorIsInside
+}];
+
+for (var i = 0; i < blocks.length; i++) {
+var b = blocks[i];
+items.push({
+isTopOrig: false,
+id: b.id,
+text: b.text || '',
+insideText: b.insideText || '',
+hl: Array.isArray(b.hl) ? b.hl : [],
+insideHl: Array.isArray(b.insideHl) ? b.insideHl : [],
+crossed: !!b.crossed,
+insideCrossed: !!b.insideCrossed,
+pinned: !!b.pinned,
+sideInside: !!blockSideState[b.id]
+});
+}
+
+if (fromIdx >= items.length || toIdx >= items.length) return;
+
+var moved = items.splice(fromIdx, 1)[0];
+items.splice(toIdx, 0, moved);
+
+var newTop = items[0];
+if (newTop.id) {
+delete blockSideState[newTop.id];
+delete expandedBlockIds[newTop.id];
+if (editableBlockId === newTop.id) editableBlockId = null;
+}
+
+folder.draft = newTop.text;
+folder.draftInside = newTop.insideText;
+folder.draftHl = newTop.hl;
+folder.draftInsideHl = newTop.insideHl;
+folder.draftCrossed = newTop.crossed;
+folder.draftInsideCrossed = newTop.insideCrossed;
+midEditorIsInside = !!newTop.sideInside;
+
+var nextBlocks = [];
+for (var j = 1; j < items.length; j++) {
+var it = items[j];
+var hasContent = Boolean((it.text && it.text.trim() !== '') || (it.insideText && it.insideText.trim() !== ''));
+if (it.isTopOrig && !hasContent) continue;
+
+var blkId = it.id || generateId('blk');
+if (it.sideInside) blockSideState[blkId] = true;
+else delete blockSideState[blkId];
+
+nextBlocks.push({
+id: blkId,
+text: it.text,
+insideText: it.insideText,
+hl: it.hl,
+insideHl: it.insideHl,
+crossed: it.crossed,
+insideCrossed: it.insideCrossed,
+pinned: it.pinned
+});
+}
+
+folder.blocks = nextBlocks;
+folder.updatedAt = Date.now();
+closeAllSwipeShells(null);
+saveSidePrefs();
+persistAppData(true);
+renderMemoPage();
+}
+
+function bindSwitchDragInteraction(btn, shell, getIndexFn, isInsideFn, getPreviewInfoFn, onTapAction) {
+if (!btn || btn.dataset.switchDragBound) return;
+btn.dataset.switchDragBound = 'true';
+
+btn.addEventListener('pointerdown', function(ev) {
+if (isNoteMergeMode) return;
+if (isInsideFn && isInsideFn()) return;
+if (!shell.classList.contains('reveal-right')) return;
+if (ev.button !== undefined && ev.button !== 0) return;
+ev.stopPropagation();
+if (ev.pointerType === 'mouse') ev.preventDefault();
+
+var fromIdx = getIndexFn();
+if (fromIdx < 0) return;
+
+var pointerId = ev.pointerId;
+noteDragState = {
+fromIdx: fromIdx,
+hoverIdx: fromIdx,
+startX: ev.clientX,
+startY: ev.clientY,
+lastY: ev.clientY,
+isDragging: false,
+shell: shell,
+ghostEl: null
+};
+
+function onTouchMoveGuard(touchEv) {
+if (noteDragState && noteDragState.isDragging && touchEv.cancelable) {
+touchEv.preventDefault();
+}
+}
+
+function onMove(moveEv) {
+if (!noteDragState) return;
+if (pointerId !== undefined && moveEv.pointerId !== undefined && moveEv.pointerId !== pointerId) return;
+
+var dx = moveEv.clientX - noteDragState.startX;
+var dy = moveEv.clientY - noteDragState.startY;
+noteDragState.lastY = moveEv.clientY;
+
+if (!noteDragState.isDragging) {
+if (Math.hypot(dx, dy) < 6) return;
+noteDragState.isDragging = true;
+if (document.activeElement && typeof document.activeElement.blur === 'function') {
+document.activeElement.blur();
+}
+document.body.style.userSelect = 'none';
+document.body.style.webkitUserSelect = 'none';
+shell.classList.add('note-dragging-source');
+
+var rect = shell.getBoundingClientRect();
+var info = getPreviewInfoFn ? getPreviewInfoFn() : { text: '', hasInside: false };
+var previewText = (info.text || '').trim();
+
+var ghost = document.createElement('div');
+ghost.className = 'note-drag-ghost' + (info.hasInside ? ' has-inside' : '');
+ghost.style.left = Math.round(rect.left) + 'px';
+ghost.style.width = Math.round(rect.width) + 'px';
+ghost.style.top = Math.round(moveEv.clientY) + 'px';
+
+var tagEl = document.createElement('span');
+tagEl.className = 'note-drag-ghost-tag';
+tagEl.textContent = 'switch';
+
+var txtEl = document.createElement('div');
+txtEl.className = 'note-drag-ghost-text' + (!previewText ? ' is-empty' : '');
+txtEl.textContent = previewText || '(빈 글상자)';
+
+ghost.appendChild(tagEl);
+ghost.appendChild(txtEl);
+document.body.appendChild(ghost);
+noteDragState.ghostEl = ghost;
+
+stopNoteDragAutoScroll();
+noteDragAutoScrollRaf = requestAnimationFrame(stepNoteDragAutoScroll);
+}
+
+if (moveEv.cancelable) moveEv.preventDefault();
+if (noteDragState.ghostEl) {
+noteDragState.ghostEl.style.top = Math.round(moveEv.clientY) + 'px';
+}
+updateNoteDragTarget(moveEv.clientY);
+}
+
+function cleanupAndEnd(endEv, cancelled) {
+if (!noteDragState) return;
+if (endEv && pointerId !== undefined && endEv.pointerId !== undefined && endEv.pointerId !== pointerId) return;
+
+var state = noteDragState;
+noteDragState = null;
+stopNoteDragAutoScroll();
+
+window.removeEventListener('pointermove', onMove);
+window.removeEventListener('pointerup', onUp);
+window.removeEventListener('pointercancel', onCancel);
+window.removeEventListener('touchmove', onTouchMoveGuard);
+
+document.body.style.userSelect = '';
+document.body.style.webkitUserSelect = '';
+
+var allShells = getAllMemoOrderShells();
+for (var i = 0; i < allShells.length; i++) {
+allShells[i].classList.remove('note-dragging-source', 'note-drag-over');
+}
+if (state.ghostEl && state.ghostEl.parentNode) {
+state.ghostEl.parentNode.removeChild(state.ghostEl);
+}
+
+if (cancelled) {
+btn._suppressClickUntil = Date.now() + 400;
+closeSwipeShell(shell, false);
+return;
+}
+
+if (!state.isDragging) {
+return;
+}
+
+btn._suppressClickUntil = Date.now() + 400;
+if (state.fromIdx !== state.hoverIdx && state.hoverIdx >= 0) {
+reorderMemoBoxes(state.fromIdx, state.hoverIdx);
+} else {
+closeSwipeShell(shell, false);
+}
+}
+
+function onUp(upEv) { cleanupAndEnd(upEv, false); }
+function onCancel(cancelEv) { cleanupAndEnd(cancelEv, true); }
+
+window.addEventListener('pointermove', onMove, { passive: false });
+window.addEventListener('pointerup', onUp);
+window.addEventListener('pointercancel', onCancel);
+window.addEventListener('touchmove', onTouchMoveGuard, { passive: false });
+});
+
+btn.addEventListener('click', function(ev) {
+ev.stopPropagation();
+if (btn._suppressClickUntil && Date.now() < btn._suppressClickUntil) return;
+if (typeof onTapAction === 'function') onTapAction();
+});
+}
+
 function syncCollapsedOverflowState(el) {
 if (!el || !el.classList || !el.classList.contains('bottom-note-textarea')) return;
 var shell = el.closest ? el.closest('.bottom-note-shell') : null;
@@ -3978,6 +4361,20 @@ shell.className = 'swipe-card-shell bottom-note-shell' +
 (!isExpanded ? ' is-collapsed' : '');
 shell.dataset.blockId = blk.id;
 
+var liveFolderId = folder.id;
+var liveBlkId = blk.id;
+
+function getLivePair() {
+var liveFolder = getFolderById(liveFolderId);
+if (!liveFolder || !Array.isArray(liveFolder.blocks)) return null;
+for (var i = 0; i < liveFolder.blocks.length; i++) {
+if (liveFolder.blocks[i].id === liveBlkId) {
+return { folder: liveFolder, blk: liveFolder.blocks[i], idx: i };
+}
+}
+return null;
+}
+
 /* 왼쪽 밑면: 오른쪽으로 밀었을 때 보이는 switch / pin */
 var leftUnder = document.createElement('div');
 leftUnder.className = 'swipe-underlay is-left-side';
@@ -3988,14 +4385,32 @@ var swLbl = document.createElement('span');
 swLbl.className = 'swipe-action-label';
 swLbl.textContent = isInside ? (blk.pinned ? 'unpin' : 'pin') : 'switch';
 swBtn.appendChild(swLbl);
-swBtn.addEventListener('click', function(ev) {
-ev.stopPropagation();
-if (blockSideState[blk.id]) {
-togglePinBottomBlock(folder.id, blk.id);
+bindSwitchDragInteraction(
+swBtn,
+shell,
+function() {
+var pair = getLivePair();
+return pair ? (pair.idx + 1) : -1;
+},
+function() {
+return !!blockSideState[liveBlkId];
+},
+function() {
+var pair = getLivePair();
+if (!pair) return { text: '', hasInside: false };
+return {
+text: pair.blk.text || '',
+hasInside: Boolean(pair.blk.insideText && pair.blk.insideText.trim() !== '')
+};
+},
+function() {
+if (blockSideState[liveBlkId]) {
+togglePinBottomBlock(liveFolderId, liveBlkId);
 } else {
-openSwitchFolderModal({ type: 'block', blockId: blk.id, shell: shell });
+openSwitchFolderModal({ type: 'block', blockId: liveBlkId, shell: shell });
 }
-});
+}
+);
 leftUnder.appendChild(swBtn);
 
 /* 오른쪽 밑면: 왼쪽으로 밀었을 때 보이는 inside / out */
@@ -4037,20 +4452,6 @@ ta._prevVal = initText;
 ta._isDirty = false;
 mirror.textContent = initText + '\u200b';
 renderHlBackdrop(hlBackdrop, initText, isInside ? (blk.insideHl || []) : (blk.hl || []));
-
-var liveFolderId = folder.id;
-var liveBlkId = blk.id;
-
-function getLivePair() {
-var liveFolder = getFolderById(liveFolderId);
-if (!liveFolder || !Array.isArray(liveFolder.blocks)) return null;
-for (var i = 0; i < liveFolder.blocks.length; i++) {
-if (liveFolder.blocks[i].id === liveBlkId) {
-return { folder: liveFolder, blk: liveFolder.blocks[i] };
-}
-}
-return null;
-}
 
 function getBlkHl() {
 var pair = getLivePair();
@@ -4372,14 +4773,25 @@ persistAppData(true);
 renderBottomBoxes(folder);
 }
 
-midSwitchBtn.addEventListener('click', function(ev) {
-ev.stopPropagation();
+bindSwitchDragInteraction(
+midSwitchBtn,
+midShellEl,
+function() { return 0; },
+function() { return !!midEditorIsInside; },
+function() {
+var folder = getFolderById(activeFolderId);
+var curText = midEditorEl ? midEditorEl.value : (folder ? (folder.draft || '') : '');
+var hasIn = Boolean(folder && folder.draftInside && folder.draftInside.trim() !== '');
+return { text: curText, hasInside: hasIn };
+},
+function() {
 if (midEditorIsInside) {
 pinTopDraftToBottom();
 } else {
 openSwitchFolderModal({ type: 'top', shell: midShellEl });
 }
-});
+}
+);
 
 function debouncedSave() {
 if (!appInitialized) userEditedBeforeInit = true;
@@ -6031,6 +6443,7 @@ var localBackupFileHandle = null;
 var localBackupWriting = false;
 var localBackupQueued = false;
 var localBackupDebounceTimer = null;
+var localBackupWritePromise = null;
 
 function updateLocalBackupBtnUI(connected) {
 var btn = document.getElementById('btn-local-backup');
@@ -6045,12 +6458,16 @@ btn.setAttribute('data-label', '연결된 파일 없음');
 
 function writeAppDataToLocalHandle(handle) {
 if (!handle) return Promise.resolve(false);
+if (localBackupDebounceTimer) {
+clearTimeout(localBackupDebounceTimer);
+localBackupDebounceTimer = null;
+}
 if (localBackupWriting) {
 localBackupQueued = true;
-return Promise.resolve(false);
+return localBackupWritePromise || Promise.resolve(true);
 }
 localBackupWriting = true;
-return handle.queryPermission({ mode: 'readwrite' }).then(function(perm) {
+localBackupWritePromise = handle.queryPermission({ mode: 'readwrite' }).then(function(perm) {
 if (perm !== 'granted') {
 updateLocalBackupBtnUI(false);
 return false;
@@ -6068,11 +6485,13 @@ updateLocalBackupBtnUI(false);
 return false;
 }).finally(function() {
 localBackupWriting = false;
+localBackupWritePromise = null;
 if (localBackupQueued) {
 localBackupQueued = false;
 writeAppDataToLocalHandle(localBackupFileHandle);
 }
 });
+return localBackupWritePromise;
 }
 
 function scheduleLocalFileBackup() {
@@ -6100,7 +6519,6 @@ updateLocalBackupBtnUI(false);
 function handleLocalBackupBtnClick() {
 if (typeof window.showSaveFilePicker !== 'function') {
 exportBackupJson();
-showToast('백업 파일 다운로드됨');
 return;
 }
 
@@ -6117,7 +6535,7 @@ return idbSet('mn_backup_file_handle', handle).then(function() {
 return writeAppDataToLocalHandle(handle);
 });
 }).then(function(ok) {
-if (ok) showToast('로컬 파일 자동 백업 연결됨');
+if (ok) showToast('백업 파일 다운로드됨');
 }).catch(function(err) {
 if (err && err.name !== 'AbortError') {
 showToast('파일 연결 실패');
@@ -6129,14 +6547,14 @@ if (localBackupFileHandle) {
 localBackupFileHandle.queryPermission({ mode: 'readwrite' }).then(function(perm) {
 if (perm === 'granted') {
 return writeAppDataToLocalHandle(localBackupFileHandle).then(function(ok) {
-if (ok) showToast('로컬 파일에 덮어쓰기 완료');
+if (ok) showToast('백업 파일 다운로드됨');
 else return pickAndConnectNewFile();
 });
 }
 return localBackupFileHandle.requestPermission({ mode: 'readwrite' }).then(function(reqPerm) {
 if (reqPerm === 'granted') {
 return writeAppDataToLocalHandle(localBackupFileHandle).then(function(ok) {
-if (ok) showToast('자동 백업 다시 연결됨');
+if (ok) showToast('백업 파일 다운로드됨');
 else return pickAndConnectNewFile();
 });
 }
