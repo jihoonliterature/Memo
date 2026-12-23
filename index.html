@@ -3522,7 +3522,10 @@ frag.appendChild(document.createTextNode('\u200b'));
 backdropEl.appendChild(frag);
 }
 
-function hideHlDeletePopup() {
+function hideHlDeletePopup(fromBlur) {
+if (fromBlur && hlDeletePopupEl && hlDeletePopupEl._interactingUntil && Date.now() < hlDeletePopupEl._interactingUntil) {
+return;
+}
 if (hlDeletePopupEl) hlDeletePopupEl.style.display = 'none';
 activeHlDeleteAction = null;
 }
@@ -3557,12 +3560,54 @@ hlDeletePopupEl.style.display = 'block';
 activeHlDeleteAction = onConfirmDelete;
 }
 
+hlDeletePopupEl.addEventListener('mousedown', function(e) {
+e.preventDefault();
+e.stopPropagation();
+hlDeletePopupEl._interactingUntil = Date.now() + 400;
+});
+
+hlDeletePopupEl.addEventListener('touchstart', function() {
+hlDeletePopupEl._interactingUntil = Date.now() + 400;
+}, { passive: true });
+
 hlDeletePopupEl.addEventListener('click', function(e) {
 e.stopPropagation();
+hlDeletePopupEl._interactingUntil = 0;
 if (typeof activeHlDeleteAction === 'function') {
 activeHlDeleteAction();
 }
 hideHlDeletePopup();
+});
+
+window.addEventListener('mouseup', function() {
+if (!selectedHlNumber || currentPage !== 'memo') return;
+var act = document.activeElement;
+if (!act || act.readOnly || act.selectionStart === act.selectionEnd) return;
+if (act === midEditorEl) {
+tryApplyHighlightSelection(midEditorEl, getMidHl, setMidHl, midHlBackdropEl);
+} else if (act.classList && act.classList.contains('bottom-note-textarea')) {
+var sh = act.closest('.bottom-note-shell');
+var blkId = sh && sh.dataset ? sh.dataset.blockId : '';
+if (!blkId) return;
+var f = getFolderById(activeFolderId);
+if (!f || !Array.isArray(f.blocks)) return;
+var targetBlk = null;
+for (var i = 0; i < f.blocks.length; i++) {
+if (f.blocks[i].id === blkId) { targetBlk = f.blocks[i]; break; }
+}
+if (!targetBlk) return;
+var bd = sh.querySelector('.hl-backdrop');
+tryApplyHighlightSelection(
+act,
+function() { return blockSideState[blkId] ? (targetBlk.insideHl || []) : (targetBlk.hl || []); },
+function(next) {
+if (blockSideState[blkId]) targetBlk.insideHl = next;
+else targetBlk.hl = next;
+f.updatedAt = Date.now();
+},
+bd
+);
+}
 });
 
 function tryApplyHighlightSelection(ta, getRanges, setRanges, backdropEl) {
@@ -4863,7 +4908,7 @@ setFocusedShell(shell);
 
 ta.addEventListener('blur', function() {
 if (ta._switchingToEdit) return;
-hideHlDeletePopup();
+hideHlDeletePopup(true);
 syncFocusDimLater();
 var wasEditable = !ta.readOnly;
 if (editableBlockId === liveBlkId) editableBlockId = null;
@@ -4871,11 +4916,12 @@ ta.readOnly = true;
 if (wasEditable) {
 scheduleBottomBoxCollapseAfterBlur(liveBlkId, shell, ta);
 }
-if (!wasEditable && !ta._isDirty) return;
+if (!wasEditable && !ta._isDirty && !pendingBottomRenderAfterBlur) return;
 
 var hadEdit = !!ta._isDirty || !!saveDebounceTimer;
 var pair = getLivePair();
 if (!pair) {
+pendingBottomRenderAfterBlur = false;
 if (saveDebounceTimer) persistAppData(true);
 return;
 }
@@ -4895,6 +4941,7 @@ ta._isDirty = false;
 var fEmpty = !(pair.blk.text && pair.blk.text.trim() !== '');
 var iEmpty = !(pair.blk.insideText && pair.blk.insideText.trim() !== '');
 if (fEmpty && iEmpty) {
+pendingBottomRenderAfterBlur = false;
 pair.folder.blocks = pair.folder.blocks.filter(function(b) { return b.id !== liveBlkId; });
 delete blockSideState[liveBlkId];
 delete expandedBlockIds[liveBlkId];
@@ -4902,8 +4949,12 @@ saveSidePrefs();
 pair.folder.updatedAt = Date.now();
 persistAppData(true);
 renderBottomBoxes(pair.folder);
-} else if (hadEdit) {
-persistAppData(true);
+} else {
+if (hadEdit) persistAppData(true);
+if (pendingBottomRenderAfterBlur) {
+pendingBottomRenderAfterBlur = false;
+renderBottomBoxes(pair.folder);
+}
 }
 });
 
@@ -5177,7 +5228,7 @@ setFocusedShell(midShellEl);
 });
 
 midEditorEl.addEventListener('blur', function() {
-hideHlDeletePopup();
+hideHlDeletePopup(true);
 syncFocusDimLater();
 var didChange = flushActiveTextareaToAppData(true);
 if (didChange || saveDebounceTimer) {
@@ -6273,6 +6324,7 @@ appData.folders = appData.folders.filter(function(f) { return !removedMap[f.id];
 if (removedMap[activeFolderId]) {
 activeFolderId = target.id;
 localPrefs.lastActiveFolderId = target.id;
+midEditorIsInside = !!(localPrefs.midSideByFolder && localPrefs.midSideByFolder[activeFolderId]);
 sideChanged = true;
 }
 if (sideChanged) saveSidePrefs();
@@ -6446,6 +6498,7 @@ if (editingFolderId === delId) resetListEditState();
 if (activeFolderId === delId || getNormalFolders().length === 0) {
 activeFolderId = '';
 ensureActiveFolderExists();
+midEditorIsInside = !!(activeFolderId && localPrefs.midSideByFolder && localPrefs.midSideByFolder[activeFolderId]);
 }
 if (sideChanged) saveSidePrefs();
 
@@ -8388,35 +8441,63 @@ var changed = rebuildAppDataFromCausalStore();
 return { changed: changed, needPush: needPush, deferred: anyDeferred };
 }
 
-function refreshUIAfterRemoteSync() {
+var pendingBottomRenderAfterBlur = false;
+
+function refreshUIAfterRemoteSync(prevActiveFolderJson, prevHlLabelsJson) {
 ensureActiveFolderExists();
 if (currentPage === 'memo') {
 if (isNoteMergeMode) return;
+var folderNow = getFolderById(activeFolderId);
+var curFolderJson = folderNow ? JSON.stringify(folderNow) : '';
+var curHlLabelsJson = JSON.stringify(appData.hlLabels || {});
+if (prevActiveFolderJson && curFolderJson === prevActiveFolderJson && curHlLabelsJson === prevHlLabelsJson) {
+return;
+}
 var act = document.activeElement;
 var editingBottom = act && act.classList && act.classList.contains('bottom-note-textarea') && !act.readOnly;
-if (editingBottom && isActivelyTypingIn(act)) {
-var folder = getFolderById(activeFolderId);
-if (folder) {
-updateMidShellVisuals(folder);
-var expectedVal = midEditorIsInside ? (folder.draftInside || '') : (folder.draft || '');
+if (editingBottom) {
+if (folderNow) {
+updateMidShellVisuals(folderNow);
+var expectedVal = midEditorIsInside ? (folderNow.draftInside || '') : (folderNow.draft || '');
 if (midEditorEl.value !== expectedVal) {
 midEditorEl.value = expectedVal;
 midEditorEl._prevVal = expectedVal;
 midEditorEl._isDirty = false;
-var expectedHl = midEditorIsInside ? (folder.draftInsideHl || []) : (folder.draftHl || []);
+var expectedHl = midEditorIsInside ? (folderNow.draftInsideHl || []) : (folderNow.draftHl || []);
 renderHlBackdrop(midHlBackdropEl, expectedVal, expectedHl);
 autoResizeTextarea(midEditorEl);
 }
+updateHlPaletteLabels();
+var liveBlk = null;
+if (Array.isArray(folderNow.blocks)) {
+for (var bi = 0; bi < folderNow.blocks.length; bi++) {
+if (folderNow.blocks[bi] && folderNow.blocks[bi].id === editableBlockId) {
+liveBlk = folderNow.blocks[bi];
+break;
 }
+}
+}
+if (liveBlk) {
+if (!isActivelyTypingIn(act)) {
+var isIn = !!blockSideState[editableBlockId];
+var blkVal = isIn ? (liveBlk.insideText || '') : (liveBlk.text || '');
+var blkHl = isIn ? (liveBlk.insideHl || []) : (liveBlk.hl || []);
+if (act.value !== blkVal) {
+act.value = blkVal;
+act._prevVal = blkVal;
+act._isDirty = false;
+autoResizeTextarea(act);
+}
+var sh = act.closest('.bottom-note-shell');
+if (sh) renderHlBackdrop(sh.querySelector('.hl-backdrop'), act.value, blkHl);
+}
+pendingBottomRenderAfterBlur = true;
 return;
 }
-if (editingBottom && !isActivelyTypingIn(act)) {
+}
+editableBlockId = null;
+pendingBottomRenderAfterBlur = false;
 act._isDirty = false;
-var folderNow = getFolderById(activeFolderId);
-var stillExists = folderNow && Array.isArray(folderNow.blocks) && folderNow.blocks.some(function(b) {
-return b && b.id === editableBlockId;
-});
-if (!stillExists) editableBlockId = null;
 act.blur();
 }
 renderMemoPage();
@@ -8557,6 +8638,10 @@ saveDebounceTimer = null;
 }
 syncLocalStateDiffFromAppData(false, true);
 }
+var prevActiveFolder = activeFolderId ? getFolderById(activeFolderId) : null;
+var prevActiveFolderJson = prevActiveFolder ? JSON.stringify(prevActiveFolder) : '';
+var prevHlLabelsJson = JSON.stringify(appData.hlLabels || {});
+
 isApplyingRemote = true;
 var mergeRes = { changed: false, needPush: false, deferred: false };
 try {
@@ -8567,7 +8652,7 @@ persistBatch.mn_app_data = appData;
 }
 idbSetMany(persistBatch);
 if (mergeRes.changed) {
-refreshUIAfterRemoteSync();
+refreshUIAfterRemoteSync(prevActiveFolderJson, prevHlLabelsJson);
 }
 setSyncStatus('connected', '동기화됨');
 } finally {
@@ -8590,8 +8675,9 @@ retryPromise = applyRemoteEnvelopeSafely(retryEnv, true);
 retryPromise = Promise.resolve();
 }
 retryPromise.then(function() {
-if (fbPushQueued && !mnDeferredRetryTimer && !isWiping && !localPrefs.airplaneMode) {
+var shouldPush = fbPushQueued && hasLocalUnsyncedChanges && !mnDeferredRetryTimer && !isWiping && !localPrefs.airplaneMode;
 fbPushQueued = false;
+if (shouldPush) {
 pushEncryptedToFirebase(0);
 }
 });
@@ -8627,6 +8713,7 @@ mnLocalStateStore = {};
 mnLastLocalEditTimeByKey = {};
 mnSnapshotVault = [];
 mnPendingVaultSnapshots = [];
+mnVaultLoaded = true;
 fbLastServerRev = 0;
 fbLastAppliedSig = '';
 fbPushInFlight = false;
@@ -8856,7 +8943,7 @@ return pushEncryptedToFirebase(attempt + 1);
 if (!res.conflict) {
 fbLastServerRev = res.rev;
 fbLastAppliedSig = myDeviceId + ':' + res.ts + ':' + res.rev;
-hasLocalUnsyncedChanges = false;
+if (!fbPushQueued) hasLocalUnsyncedChanges = false;
 setSyncStatus('connected', '동기화됨');
 }
 if (fbPushQueued && !mnDeferredRetryTimer && targetDocId === fbCurrentDocId) {
@@ -8918,6 +9005,7 @@ var cfg = getActiveFirebaseConfig();
 var oldRoomId = fbSettings.roomId || '';
 var oldE2eePw = fbSettings.e2eePassword || '';
 var oldDocId = fbCurrentDocId || (oldRoomId && oldE2eePw ? deriveRoomHash(oldRoomId, oldE2eePw) : '');
+var killSent = false;
 var sendKillPromise = Promise.resolve();
 
 if (cfg && oldDocId && oldRoomId && oldE2eePw) {
@@ -8938,7 +9026,9 @@ return encryptObject({ __killSwitch: true, by: myDeviceId, ts: getNextLogicalTim
 env.by = myDeviceId;
 env.ts = getNextLogicalTimestamp();
 env.rev = nextRev;
-return oldRef.set(env);
+return oldRef.set(env).then(function() {
+killSent = true;
+});
 });
 });
 }).catch(function() {});
@@ -8963,9 +9053,18 @@ applyLocalPrefsToDOM();
 if (cfg) {
 return connectFirebaseSync(true);
 }
-}).then(function() {
+return false;
+}).then(function(connected) {
+if (killSent && connected) {
 setSyncStatus('connected', '킬스위치 완료 · 새 방 이동');
 showToast('킬스위치 완료 · 새 보안 방으로 이동됨');
+} else if (connected) {
+setSyncStatus('connected', '새 방 이동됨 (원격 신호 미전송)');
+showToast('새 보안 방으로 이동되었습니다.');
+} else {
+setSyncStatus('error', '오프라인 · 새 방만 생성됨');
+showToast('오프라인 상태: 새 방만 생성되었습니다.');
+}
 if (btn) {
 btn.textContent = '대피 완료';
 setTimeout(function() {
