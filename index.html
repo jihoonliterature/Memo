@@ -1267,8 +1267,8 @@ body.focus-mid-editor .swipe-card-shell:not(.is-focus-active) .bottom-note-texta
 color: var(--focus-dim-text) !important;
 }
 
-body.dark-mode.focus-mid-editor .swipe-card-shell.is-focus-active:not(.is-inside) .mid-editor-panel,
-body.dark-mode.focus-mid-editor .swipe-card-shell.is-focus-active:not(.is-inside) .bottom-note-box {
+body.dark-mode.focus-mid-editor:not(.has-custom-note-bg) .swipe-card-shell.is-focus-active:not(.is-inside) .mid-editor-panel,
+body.dark-mode.focus-mid-editor:not(.has-custom-note-bg) .swipe-card-shell.is-focus-active:not(.is-inside) .bottom-note-box {
 background-color: var(--focus-active-box-dark);
 border-color: var(--focus-active-border-dark);
 }
@@ -2043,6 +2043,7 @@ font-size: 16px;
 }
 </style>
 </head>
+
 <body>
 
 <div id="fixed-bg-layer" class="fixed-bg-layer" aria-hidden="true"></div>
@@ -5132,11 +5133,12 @@ break;
 }
 if (blkIdx === -1) return;
 
-var blk = folder.blocks[blkIdx];
+var blk = folder.blocks.splice(blkIdx, 1)[0];
 if (blk.pinned) {
 blk.pinned = false;
+var afterPinsIdx = getPinInsertIndex(folder.blocks);
+folder.blocks.splice(afterPinsIdx, 0, blk);
 } else {
-folder.blocks.splice(blkIdx, 1);
 blk.pinned = true;
 var insertIdx = getPinInsertIndex(folder.blocks);
 folder.blocks.splice(insertIdx, 0, blk);
@@ -6179,6 +6181,8 @@ persistAppData(true);
 }
 
 function commitOrCleanupListEditOnLeave() {
+isListMergeMode = false;
+listMergeSelectedIds = [];
 if (!editingFolderId && !pendingFolderOrder) {
 resetListEditState();
 return;
@@ -6525,12 +6529,12 @@ dotInput.value = folder.color || '#E76F51';
 dotInput.addEventListener('input', function(ev) {
 folder.color = ev.target.value.toUpperCase();
 folder.updatedAt = Date.now();
-debouncedSave();
+if (!(editingFolderIsUnsavedNew && editingFolderId === folder.id)) debouncedSave();
 });
 dotInput.addEventListener('change', function(ev) {
 folder.color = ev.target.value.toUpperCase();
 folder.updatedAt = Date.now();
-persistAppData(true);
+if (!(editingFolderIsUnsavedNew && editingFolderId === folder.id)) persistAppData(true);
 });
 row.appendChild(dotInput);
 
@@ -6816,6 +6820,7 @@ applyTitleStyles();
 
 document.getElementById('bg-image-input').addEventListener('change', function(e) {
 var file = e.target.files[0];
+e.target.value = '';
 if (!file) return;
 var reader = new FileReader();
 reader.onload = function(ev) {
@@ -6902,6 +6907,7 @@ bodyStyle.removeProperty('--note-panel-bg');
 bodyStyle.removeProperty('--note-panel-bg-inside');
 bodyStyle.removeProperty('--note-panel-border-inside');
 }
+document.body.classList.toggle('has-custom-note-bg', Boolean(validBg));
 
 var validInsideBg = normalizeHex(localPrefs.insideBgColor);
 if (validInsideBg) {
@@ -7385,12 +7391,13 @@ return 'mn_' + hex.slice(0, 48);
 
 function deriveE2EEKey(roomNum, password) {
 var enc = new TextEncoder();
-var cleanRoom = roomNum.trim().toUpperCase();
-var fallbackKeyBytes = sha256Bytes(enc.encode('mn-e2ee-key:' + cleanRoom + '::' + password));
+var cleanRoom = (roomNum || '').trim().toUpperCase();
+var cleanPw = (password || '').trim();
+var fallbackKeyBytes = sha256Bytes(enc.encode('mn-e2ee-key:' + cleanRoom + '::' + cleanPw));
 if (window.crypto && window.crypto.subtle) {
 return window.crypto.subtle.importKey(
 'raw',
-enc.encode(password),
+enc.encode(cleanPw),
 { name: 'PBKDF2' },
 false,
 ['deriveKey']
@@ -7591,6 +7598,7 @@ var mnLastAutoSnapshotTime = 0;
 var mnLastSyncedRoomId = '';
 var mnDeferredRetryTimer = null;
 var mnPendingDeferredEnv = null;
+var mnChunkRetryTimer = null;
 
 function cloneVC(vc) {
 var out = {};
@@ -8166,7 +8174,7 @@ var blocksByFolder = {};
 function ensureBlk(fId, blkId) {
 if (!blocksByFolder[fId]) blocksByFolder[fId] = {};
 if (!blocksByFolder[fId][blkId]) {
-blocksByFolder[fId][blkId] = { id: blkId, text: '', insideText: '' };
+blocksByFolder[fId][blkId] = { id: blkId, text: '', insideText: '', _ts: 0 };
 }
 return blocksByFolder[fId][blkId];
 }
@@ -8176,10 +8184,14 @@ var ent = mnLocalStateStore[key];
 if (!ent || ent.x || typeof ent.v !== 'string' || ent.v.trim() === '') return;
 if (key.indexOf('blk_text:') === 0) {
 var p1 = key.split(':');
-ensureBlk(p1[1], p1.slice(2).join(':')).text = ent.v;
+var blk1 = ensureBlk(p1[1], p1.slice(2).join(':'));
+blk1.text = ent.v;
+if ((ent.t || 0) > blk1._ts) blk1._ts = ent.t || 0;
 } else if (key.indexOf('blk_inside:') === 0) {
 var p2 = key.split(':');
-ensureBlk(p2[1], p2.slice(2).join(':')).insideText = ent.v;
+var blk2 = ensureBlk(p2[1], p2.slice(2).join(':'));
+blk2.insideText = ent.v;
+if ((ent.t || 0) > blk2._ts) blk2._ts = ent.t || 0;
 }
 });
 
@@ -8202,6 +8214,7 @@ var bMap = blocksByFolder[id] || {};
 var cMap = (meta.crossedBlocks && typeof meta.crossedBlocks === 'object') ? meta.crossedBlocks : {};
 var hMap = (meta.hlBlocks && typeof meta.hlBlocks === 'object') ? meta.hlBlocks : {};
 var pMap = (meta.pinnedBlocks && typeof meta.pinnedBlocks === 'object') ? meta.pinnedBlocks : {};
+var maxTs = ent.t || 0;
 Object.keys(bMap).forEach(function(blkId) {
 var cf = cMap[blkId];
 bMap[blkId].crossed = Boolean(cf && cf.f);
@@ -8210,6 +8223,8 @@ var hf = hMap[blkId];
 bMap[blkId].hl = (hf && Array.isArray(hf.f)) ? hf.f : [];
 bMap[blkId].insideHl = (hf && Array.isArray(hf.i)) ? hf.i : [];
 bMap[blkId].pinned = Boolean(pMap[blkId]);
+if (bMap[blkId]._ts > maxTs) maxTs = bMap[blkId]._ts;
+delete bMap[blkId]._ts;
 });
 var orderedBlocks = [];
 var usedBlk = {};
@@ -8222,7 +8237,6 @@ usedBlk[blkId] = true;
 Object.keys(bMap).sort().forEach(function(blkId) {
 if (!usedBlk[blkId]) orderedBlocks.push(bMap[blkId]);
 });
-var maxTs = ent.t || 0;
 ['title', 'draft', 'draftInside'].forEach(function(f) {
 var te = mnLocalStateStore['folder_text:' + id + ':' + f];
 if (te && te.t > maxTs) maxTs = te.t;
@@ -8530,7 +8544,7 @@ var d = snaps[j].data();
 if (rawEnv.chunkToken && d.token && d.token !== rawEnv.chunkToken) return null;
 parts.push(d.part || '');
 }
-return Object.assign({}, rawEnv, { ct: parts.join('') });
+return Object.assign({}, rawEnv, { ct: parts.join(''), chunked: false });
 });
 }
 
@@ -8657,6 +8671,10 @@ if (fbPushRetryTimer) {
 clearTimeout(fbPushRetryTimer);
 fbPushRetryTimer = null;
 }
+if (mnChunkRetryTimer) {
+clearTimeout(mnChunkRetryTimer);
+mnChunkRetryTimer = null;
+}
 fbPushRetryCount = 0;
 mnPendingDeferredEnv = null;
 fbPushQueued = false;
@@ -8688,7 +8706,23 @@ var docRef = fbApp ? fbApp.firestore().collection(FS_COLLECTION).doc(fbCurrentDo
 var loadPromise = (rawEnv.chunked && docRef) ? hydrateRemoteEnvelope(docRef, rawEnv) : Promise.resolve(rawEnv);
 
 return loadPromise.then(function(env) {
-if (!env || isWiping) return { ok: false, pushed: false };
+if (isWiping) return { ok: false, pushed: false };
+if (!env) {
+if (rawEnv.chunked && !opts.isChunkRetry && !localPrefs.airplaneMode && fbInitialSyncReady) {
+if (mnChunkRetryTimer) clearTimeout(mnChunkRetryTimer);
+mnChunkRetryTimer = setTimeout(function() {
+mnChunkRetryTimer = null;
+if (!isWiping && !localPrefs.airplaneMode && fbApp && fbCurrentDocId) {
+fbApp.firestore().collection(FS_COLLECTION).doc(fbCurrentDocId).get().then(function(doc) {
+if (doc.exists && !isWiping) applyRemoteEnvelopeSafely(doc.data(), false, { isChunkRetry: true });
+}).catch(function() {});
+}
+}, 900);
+} else {
+setSyncStatus('error', '청크 불러오기 실패');
+}
+return { ok: false, pushed: false };
+}
 return decryptEnvelope(env, fbCurrentKeyObj).then(function(plainObj) {
 if (!plainObj) {
 fbLastPushError = '복호화 실패';
@@ -8740,16 +8774,8 @@ mnDeferredRetryTimer = setTimeout(function() {
 mnDeferredRetryTimer = null;
 var retryEnv = mnPendingDeferredEnv;
 mnPendingDeferredEnv = null;
-if (!isWiping && !localPrefs.airplaneMode) {
-var retryPromise;
-if (fbApp && fbCurrentDocId && fbInitialSyncReady) {
-retryPromise = pullLatestFromFirebase(true);
-} else if (retryEnv) {
-retryPromise = applyRemoteEnvelopeSafely(retryEnv, true);
-} else {
-retryPromise = Promise.resolve();
-}
-retryPromise.then(function() {
+if (!isWiping && !localPrefs.airplaneMode && retryEnv) {
+applyRemoteEnvelopeSafely(retryEnv, true).then(function() {
 var shouldPush = fbPushQueued && hasLocalUnsyncedChanges && !mnDeferredRetryTimer && !isWiping && !localPrefs.airplaneMode;
 fbPushQueued = false;
 if (shouldPush) {
@@ -8818,6 +8844,7 @@ mn_snapshot_vault: []
 }).then(function() {
 fbSettings.roomId = generateRandomRoomNumber();
 fbSettings.e2eePassword = generateRandomPassword();
+mnLastSyncedRoomId = fbSettings.roomId;
 persistFbSettings();
 syncFbInputsFromState();
 renderMemoPage();
@@ -8852,7 +8879,7 @@ return;
 var data = doc.data();
 var sig = (data.by || '') + ':' + (data.ts || 0) + ':' + (Number(data.rev) || 0);
 if (!force && sig === fbLastAppliedSig) {
-if (hasLocalUnsyncedChanges) return pushEncryptedToFirebase();
+if (hasLocalUnsyncedChanges && !fbPushInFlight && !syncPushTimer) return pushEncryptedToFirebase();
 return;
 }
 return applyRemoteEnvelopeSafely(data, !!force);
@@ -8878,6 +8905,10 @@ fbLastPushError = '';
 if (fbPushRetryTimer) {
 clearTimeout(fbPushRetryTimer);
 fbPushRetryTimer = null;
+}
+if (mnChunkRetryTimer) {
+clearTimeout(mnChunkRetryTimer);
+mnChunkRetryTimer = null;
 }
 fbPushRetryCount = 0;
 detachFirebaseListener();
@@ -9258,7 +9289,7 @@ mn_app_data: appData,
 mn_sync_causal_meta: buildCausalMetaPayload()
 });
 }
-connectFirebaseSync(true).then(function(ok) {
+connectFirebaseSync(false).then(function(ok) {
 showToast(ok ? '동기화됨' : (fbLastPushError || '연결 실패 (오프라인)'));
 });
 }
@@ -10236,5 +10267,4 @@ navigator.serviceWorker.register('./sw.js').catch(function() {});
 </script>
 </body>
 </html>
-
 
