@@ -9843,6 +9843,7 @@ if (isKeyboardOpen()) return;
 if (window.scrollX !== 0 || window.scrollY !== 0) {
 window.scrollTo(0, 0);
 }
+clampMemoScrollIfEmpty();
 }
 
 document.addEventListener('focusout', function() {
@@ -10014,11 +10015,15 @@ var scrollBox = document.getElementById('page-memo');
 if (scrollBox) {
 var vv = window.visualViewport;
 var vvTop = vv ? vv.offsetTop : 0;
-var vvHeight = vv ? vv.height : window.innerHeight;
-var topMargin = 28;
+var vvBottom = vvTop + (vv ? vv.height : window.innerHeight);
+var sbRect = scrollBox.getBoundingClientRect();
+var visTop = Math.max(sbRect.top, vvTop);
+var visBottom = Math.min(sbRect.bottom, vvBottom);
+var visHeight = Math.max(caretH + 32, visBottom - visTop);
+var topMargin = 20;
 var bottomMargin = 24;
-var minAnchor = Math.max(topMargin + caretH, 52);
-var maxAnchor = Math.max(minAnchor, vvHeight - bottomMargin);
+var minAnchor = Math.max(topMargin + caretH, 44);
+var maxAnchor = Math.max(minAnchor, visHeight - bottomMargin);
 
 var taRect = activeTa.getBoundingClientRect();
 var caretTopVP = taRect.top + innerY;
@@ -10028,37 +10033,37 @@ if (typewriterPaused) {
 typewriterAnchorY = null;
 needRecaptureAnchor = true;
 } else if (doViewportFit) {
-if (caretBottomVP > vvTop + maxAnchor) {
-setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop + (caretBottomVP - (vvTop + maxAnchor)));
+if (caretBottomVP > visTop + maxAnchor) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop + (caretBottomVP - (visTop + maxAnchor)));
 taRect = activeTa.getBoundingClientRect();
 caretTopVP = taRect.top + innerY;
 caretBottomVP = caretTopVP + caretH;
-} else if (caretTopVP < vvTop + topMargin) {
-setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop - ((vvTop + topMargin) - caretTopVP));
+} else if (caretTopVP < visTop + topMargin) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop - ((visTop + topMargin) - caretTopVP));
 taRect = activeTa.getBoundingClientRect();
 caretTopVP = taRect.top + innerY;
 caretBottomVP = caretTopVP + caretH;
 }
-typewriterAnchorY = Math.max(minAnchor, Math.min(maxAnchor, caretBottomVP - vvTop));
+typewriterAnchorY = Math.max(minAnchor, Math.min(maxAnchor, caretBottomVP - visTop));
 needRecaptureAnchor = false;
 } else if (needRecaptureAnchor || typewriterAnchorY === null) {
 if (doScroll) {
-if (caretBottomVP > vvTop + maxAnchor) {
-setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop + (caretBottomVP - (vvTop + maxAnchor)));
+if (caretBottomVP > visTop + maxAnchor) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop + (caretBottomVP - (visTop + maxAnchor)));
 taRect = activeTa.getBoundingClientRect();
 caretTopVP = taRect.top + innerY;
 caretBottomVP = caretTopVP + caretH;
-} else if (caretTopVP < vvTop + topMargin) {
-setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop - ((vvTop + topMargin) - caretTopVP));
+} else if (caretTopVP < visTop + topMargin) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop - ((visTop + topMargin) - caretTopVP));
 taRect = activeTa.getBoundingClientRect();
 caretTopVP = taRect.top + innerY;
 caretBottomVP = caretTopVP + caretH;
 }
 }
-typewriterAnchorY = Math.max(minAnchor, Math.min(maxAnchor, caretBottomVP - vvTop));
+typewriterAnchorY = Math.max(minAnchor, Math.min(maxAnchor, caretBottomVP - visTop));
 needRecaptureAnchor = false;
 } else if (doScroll) {
-var targetBottomVP = vvTop + Math.max(minAnchor, Math.min(maxAnchor, typewriterAnchorY));
+var targetBottomVP = visTop + Math.max(minAnchor, Math.min(maxAnchor, typewriterAnchorY));
 var delta = caretBottomVP - targetBottomVP;
 if (Math.abs(delta) >= 2) {
 setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop + delta);
@@ -10066,8 +10071,8 @@ taRect = activeTa.getBoundingClientRect();
 caretTopVP = taRect.top + innerY;
 caretBottomVP = caretTopVP + caretH;
 }
-if (caretTopVP < vvTop + topMargin) {
-setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop - ((vvTop + topMargin) - caretTopVP));
+if (caretTopVP < visTop + topMargin) {
+setScrollTopProgrammatic(scrollBox, scrollBox.scrollTop - ((visTop + topMargin) - caretTopVP));
 }
 }
 }
@@ -10185,9 +10190,12 @@ typewriterAnchorY = null;
 needRecaptureAnchor = true;
 }, { passive: true, capture: true });
 
-['input', 'keydown', 'keyup', 'click', 'mouseup', 'touchend', 'compositionupdate', 'compositionend'].forEach(function(ev) {
+['input', 'keydown', 'keyup', 'click', 'mouseup', 'touchend', 'compositionstart', 'compositionupdate', 'compositionend'].forEach(function(ev) {
 document.addEventListener(ev, function(e) {
 if (activeTa && (e.target === activeTa || ev === 'mouseup' || ev === 'touchend')) {
+if (ev === 'compositionstart' || ev === 'compositionupdate' || ev === 'compositionend') {
+activeTa._lastInputAt = Date.now();
+}
 if (ev === 'mouseup' || ev === 'touchend') {
 touchStartY = null;
 scheduleCaretUpdate(false, false);
@@ -10267,4 +10275,3 @@ navigator.serviceWorker.register('./sw.js').catch(function() {});
 </script>
 </body>
 </html>
-
