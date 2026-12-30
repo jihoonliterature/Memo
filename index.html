@@ -8087,7 +8087,7 @@ vc: cloneVC(vc)
 });
 Object.keys(mnLocalStateStore).forEach(function(key) {
 if (currentMap[key] !== undefined) return;
-if (key.indexOf('blk_text:') === 0 || key.indexOf('blk_inside:') === 0) {
+if (key.indexOf('folder_text:') === 0 || key.indexOf('blk_text:') === 0 || key.indexOf('blk_inside:') === 0) {
 var prevE = mnLocalStateStore[key];
 if (prevE && !(prevE.x && prevE.v === '')) {
 if (!forceAll && typeof prevE.v === 'string' && prevE.v.length >= 15) {
@@ -8603,6 +8603,14 @@ throw err;
 });
 }
 
+function cleanupChunkDocs(tokenInfo) {
+if (!tokenInfo || !tokenInfo.count) return;
+var pref = (tokenInfo.fmt === 2 && tokenInfo.token) ? (tokenInfo.token + '_') : 'c_';
+for (var ci = 0; ci < tokenInfo.count; ci++) {
+docRef.collection('chunks').doc(pref + ci).delete().catch(function() {});
+}
+}
+
 return preparePromise.then(function(headerEnv) {
 var db = fbApp.firestore();
 return withPromiseTimeout(db.runTransaction(function(tx) {
@@ -8620,9 +8628,19 @@ return { conflict: true, serverData: serverData };
 var nextRev = Math.max(serverRev, fbLastServerRev) + 1;
 var finalEnv = Object.assign({}, headerEnv, { rev: nextRev });
 tx.set(docRef, finalEnv);
-return { conflict: false, rev: nextRev, ts: finalEnv.ts };
+var prevChunk = (serverData && serverData.chunked && serverData.chunkCount && serverData.chunkToken !== headerEnv.chunkToken)
+? { token: serverData.chunkToken || '', count: Number(serverData.chunkCount) || 0, fmt: serverData.chunkFmt || 1 }
+: null;
+return { conflict: false, rev: nextRev, ts: finalEnv.ts, prevChunk: prevChunk };
 });
-}), 15000, 'tx-timeout');
+}), 15000, 'tx-timeout').then(function(res) {
+if (res && res.conflict && headerEnv.chunked) {
+cleanupChunkDocs({ token: headerEnv.chunkToken, count: headerEnv.chunkCount, fmt: headerEnv.chunkFmt });
+} else if (res && !res.conflict && res.prevChunk) {
+cleanupChunkDocs(res.prevChunk);
+}
+return res;
+});
 });
 }
 
@@ -8653,7 +8671,7 @@ if (incomingRev > fbLastServerRev) {
 fbLastServerRev = incomingRev;
 }
 if (!pushMergedBack && sig && sig === fbLastAppliedSig) {
-if (!opts.skipPush && hasLocalUnsyncedChanges) {
+if (!opts.skipPush && hasLocalUnsyncedChanges && !fbPushInFlight && !syncPushTimer) {
 return pushEncryptedToFirebase().then(function(pushOk) {
 return { ok: pushOk !== false, pushed: true };
 });
@@ -8663,11 +8681,6 @@ return Promise.resolve({ ok: true, pushed: false });
 }
 if (rawEnv.by === myDeviceId && !pushMergedBack) {
 fbLastAppliedSig = sig;
-if (!opts.skipPush && hasLocalUnsyncedChanges) {
-return pushEncryptedToFirebase().then(function(pushOk) {
-return { ok: pushOk !== false, pushed: true };
-});
-}
 if (!fbLastPushError) setSyncStatus('connected', '연결됨');
 return Promise.resolve({ ok: true, pushed: false });
 }
@@ -8827,7 +8840,7 @@ if (localPrefs.airplaneMode || isWiping || !fbApp || !fbCurrentDocId || !fbCurre
 return Promise.resolve();
 }
 var now = Date.now();
-if (!force && (now - lastPullCheckAt < 2200)) return Promise.resolve();
+if (!force && (now - lastPullCheckAt < 60000)) return Promise.resolve();
 lastPullCheckAt = now;
 var docRef = fbApp.firestore().collection(FS_COLLECTION).doc(fbCurrentDocId);
 return docRef.get().then(function(doc) {
@@ -9473,7 +9486,7 @@ mn_sync_causal_meta: buildCausalMetaPayload()
 });
 }
 flushLocalFileBackupNow();
-if ((hadPending || syncPushTimer || hasLocalUnsyncedChanges) && !localPrefs.airplaneMode && fbInitialSyncReady) {
+if ((hadPending || syncPushTimer || hasLocalUnsyncedChanges) && !fbPushInFlight && !localPrefs.airplaneMode && fbInitialSyncReady) {
 if (syncPushTimer) {
 clearTimeout(syncPushTimer);
 syncPushTimer = null;
@@ -9482,10 +9495,30 @@ pushEncryptedToFirebase();
 }
 }
 
+function clampMemoScrollIfEmpty() {
+if (currentPage !== 'memo') return;
+var act = document.activeElement;
+if (act && (act.tagName === 'TEXTAREA' || act.tagName === 'INPUT') && !act.readOnly) return;
+if (window.scrollX !== 0 || window.scrollY !== 0) {
+window.scrollTo(0, 0);
+}
+var pageMemo = document.getElementById('page-memo');
+var layout = pageMemo ? pageMemo.querySelector('.note-layout') : null;
+if (!pageMemo || !layout) return;
+var maxUsefulScroll = Math.max(0, layout.offsetHeight - pageMemo.clientHeight + 80);
+if (pageMemo.scrollTop > maxUsefulScroll) {
+if (typeof window.__markProgrammaticScroll === 'function') {
+window.__markProgrammaticScroll(200);
+}
+pageMemo.scrollTop = maxUsefulScroll;
+}
+}
+
 document.addEventListener('visibilitychange', function() {
 if (document.visibilityState === 'hidden') {
 flushPendingBeforeHide();
 } else if (document.visibilityState === 'visible') {
+setTimeout(clampMemoScrollIfEmpty, 60);
 if (!localPrefs.airplaneMode && getActiveFirebaseConfig()) {
 if (!fbUnsubscribe && fbSettings.roomId && fbSettings.e2eePassword) {
 connectFirebaseSync(false);
@@ -9496,10 +9529,8 @@ pullLatestFromFirebase(false);
 }
 });
 
-window.addEventListener('focus', function() {
-if (!localPrefs.airplaneMode && fbInitialSyncReady && fbUnsubscribe) {
-pullLatestFromFirebase(false);
-}
+window.addEventListener('pageshow', function() {
+setTimeout(clampMemoScrollIfEmpty, 60);
 });
 
 window.addEventListener('pagehide', flushPendingBeforeHide);
@@ -10205,4 +10236,5 @@ navigator.serviceWorker.register('./sw.js').catch(function() {});
 </script>
 </body>
 </html>
+
 
