@@ -7342,7 +7342,7 @@ return out;
 
 function bytesToBase64(bytes) {
 var parts = [];
-var chunkSize = 0x8000;
+var chunkSize = 0x2000;
 for (var i = 0; i < bytes.length; i += chunkSize) {
 parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
 }
@@ -7490,7 +7490,11 @@ return Promise.resolve(null);
 9. Firebase Firestore 실시간 E2EE 동기화 (리비전 트랜잭션 + 청크 분할 + 3-Way 병합 + 킬스위치)
 ========================================================= */
 var FS_COLLECTION = 'memo_notes_e2ee';
-var FS_CHUNK_LIMIT = 520000;
+var FS_CHUNK_LIMIT = 900000;
+var fbPushGen = 0;
+var fbPushRetryTimer = null;
+var fbPushRetryCount = 0;
+var fbLastPushError = '';
 var fbApp = null;
 var fbUnsubscribe = null;
 var fbCurrentKeyObj = null;
@@ -8530,6 +8534,42 @@ return Object.assign({}, rawEnv, { ct: parts.join('') });
 });
 }
 
+function withPromiseTimeout(promise, ms, label) {
+return new Promise(function(resolve, reject) {
+var done = false;
+var timer = setTimeout(function() {
+if (done) return;
+done = true;
+var err = new Error(label || 'timeout');
+err.code = 'timeout';
+reject(err);
+}, ms);
+promise.then(function(val) {
+if (done) return;
+done = true;
+clearTimeout(timer);
+resolve(val);
+}, function(err) {
+if (done) return;
+done = true;
+clearTimeout(timer);
+reject(err);
+});
+});
+}
+
+function classifyPushError(err) {
+var code = (err && err.code) ? String(err.code).toLowerCase() : '';
+var msg = (err && err.message) ? String(err.message).toLowerCase() : '';
+if (code === 'resource-exhausted' || msg.indexOf('quota') !== -1 || msg.indexOf('resource-exhausted') !== -1) return '전송 실패 (한도 초과)';
+if (err && err.isChunkPermission) return '전송 실패 (chunks 권한)';
+if (code === 'permission-denied' || msg.indexOf('permission') !== -1) return '전송 실패 (권한 오류)';
+if (code === 'timeout') return '전송 실패 (시간 초과)';
+if (code === 'invalid-argument' || msg.indexOf('exceeds the maximum') !== -1 || msg.indexOf('1048576') !== -1) return '전송 실패 (용량 초과)';
+if (code === 'unavailable' || code === 'deadline-exceeded') return '전송 실패 (네트워크)';
+return '전송 실패';
+}
+
 function writeEnvelopeToFirestoreSafe(docRef, env) {
 var preparePromise;
 if (!env || !env.ct || env.ct.length <= FS_CHUNK_LIMIT) {
@@ -8547,7 +8587,7 @@ token: token,
 idx: i
 }));
 }
-preparePromise = Promise.all(writePromises).then(function() {
+preparePromise = withPromiseTimeout(Promise.all(writePromises), 20000, 'chunk-timeout').then(function() {
 return Object.assign({}, env, {
 ct: '',
 chunked: true,
@@ -8555,12 +8595,17 @@ chunkFmt: 2,
 chunkCount: total,
 chunkToken: token
 });
+}).catch(function(err) {
+if (err && (err.code === 'permission-denied' || String(err.message || '').indexOf('permission') !== -1)) {
+err.isChunkPermission = true;
+}
+throw err;
 });
 }
 
 return preparePromise.then(function(headerEnv) {
 var db = fbApp.firestore();
-return db.runTransaction(function(tx) {
+return withPromiseTimeout(db.runTransaction(function(tx) {
 return tx.get(docRef).then(function(snap) {
 var serverData = snap.exists ? snap.data() : null;
 var serverRev = (serverData && Number(serverData.rev)) ? Number(serverData.rev) : 0;
@@ -8577,7 +8622,7 @@ var finalEnv = Object.assign({}, headerEnv, { rev: nextRev });
 tx.set(docRef, finalEnv);
 return { conflict: false, rev: nextRev, ts: finalEnv.ts };
 });
-});
+}), 15000, 'tx-timeout');
 });
 }
 
@@ -8590,53 +8635,70 @@ if (mnDeferredRetryTimer) {
 clearTimeout(mnDeferredRetryTimer);
 mnDeferredRetryTimer = null;
 }
+if (fbPushRetryTimer) {
+clearTimeout(fbPushRetryTimer);
+fbPushRetryTimer = null;
+}
+fbPushRetryCount = 0;
 mnPendingDeferredEnv = null;
 fbPushQueued = false;
 }
 
 function applyRemoteEnvelopeSafely(rawEnv, pushMergedBack, options) {
 var opts = options || {};
-if (!rawEnv || isWiping) return Promise.resolve();
+if (!rawEnv || isWiping) return Promise.resolve({ ok: true, pushed: false });
 var incomingRev = Number(rawEnv.rev) || 0;
 var sig = (rawEnv.by || '') + ':' + (rawEnv.ts || 0) + ':' + incomingRev;
 if (incomingRev > fbLastServerRev) {
 fbLastServerRev = incomingRev;
 }
 if (!pushMergedBack && sig && sig === fbLastAppliedSig) {
-setSyncStatus('connected', '연결됨');
-return Promise.resolve();
+if (!opts.skipPush && hasLocalUnsyncedChanges) {
+return pushEncryptedToFirebase().then(function(pushOk) {
+return { ok: pushOk !== false, pushed: true };
+});
+}
+if (!fbLastPushError) setSyncStatus('connected', '연결됨');
+return Promise.resolve({ ok: true, pushed: false });
 }
 if (rawEnv.by === myDeviceId && !pushMergedBack) {
 fbLastAppliedSig = sig;
-setSyncStatus('connected', '연결됨');
-return Promise.resolve();
+if (!opts.skipPush && hasLocalUnsyncedChanges) {
+return pushEncryptedToFirebase().then(function(pushOk) {
+return { ok: pushOk !== false, pushed: true };
+});
+}
+if (!fbLastPushError) setSyncStatus('connected', '연결됨');
+return Promise.resolve({ ok: true, pushed: false });
 }
 var docRef = fbApp ? fbApp.firestore().collection(FS_COLLECTION).doc(fbCurrentDocId) : null;
 var loadPromise = (rawEnv.chunked && docRef) ? hydrateRemoteEnvelope(docRef, rawEnv) : Promise.resolve(rawEnv);
 
 return loadPromise.then(function(env) {
-if (!env || isWiping) return;
+if (!env || isWiping) return { ok: false, pushed: false };
 return decryptEnvelope(env, fbCurrentKeyObj).then(function(plainObj) {
 if (!plainObj) {
+fbLastPushError = '복호화 실패';
 setSyncStatus('error', '복호화 실패');
-return;
+return { ok: false, pushed: false };
 }
 if (plainObj.__killSwitch && plainObj.by !== myDeviceId) {
 executeRemoteKillWipe();
-return;
+return { ok: true, pushed: false };
 }
 if (plainObj.__killSwitch) {
 setSyncStatus('connected', '연결됨');
-return;
+return { ok: true, pushed: false };
 }
 var remoteEntries = (plainObj.syncFormat === 'causal-3way-v1' && plainObj.entries) ? plainObj.entries : {};
 var flushedDirty = flushActiveTextareaToAppData(true);
-if (flushedDirty || saveDebounceTimer) {
 if (saveDebounceTimer) {
 clearTimeout(saveDebounceTimer);
 saveDebounceTimer = null;
 }
-syncLocalStateDiffFromAppData(false, true);
+var localDiffBeforeMerge = syncLocalStateDiffFromAppData(false, true);
+if (flushedDirty || localDiffBeforeMerge) {
+hasLocalUnsyncedChanges = true;
 }
 var prevActiveFolder = activeFolderId ? getFolderById(activeFolderId) : null;
 var prevActiveFolderJson = prevActiveFolder ? JSON.stringify(prevActiveFolder) : '';
@@ -8654,7 +8716,7 @@ idbSetMany(persistBatch);
 if (mergeRes.changed) {
 refreshUIAfterRemoteSync(prevActiveFolderJson, prevHlLabelsJson);
 }
-setSyncStatus('connected', '동기화됨');
+if (!fbLastPushError) setSyncStatus('connected', '동기화됨');
 } finally {
 isApplyingRemote = false;
 }
@@ -8683,12 +8745,15 @@ pushEncryptedToFirebase(0);
 });
 }
 }, 1650);
-return;
+return { ok: true, pushed: false, deferred: true };
 }
 fbLastAppliedSig = sig;
-if (!opts.skipPush && (mergeRes.needPush || hasLocalUnsyncedChanges)) {
-return pushEncryptedToFirebase();
+if (!opts.skipPush && (mergeRes.needPush || hasLocalUnsyncedChanges || opts.forcePush)) {
+return pushEncryptedToFirebase().then(function(pushOk) {
+return { ok: pushOk !== false, pushed: true };
+});
 }
+return { ok: true, pushed: false };
 });
 });
 }
@@ -8777,7 +8842,7 @@ if (!force && sig === fbLastAppliedSig) {
 if (hasLocalUnsyncedChanges) return pushEncryptedToFirebase();
 return;
 }
-return applyRemoteEnvelopeSafely(data, false);
+return applyRemoteEnvelopeSafely(data, !!force);
 }).catch(function() {});
 }
 
@@ -8794,6 +8859,14 @@ if (currentPage === 'memo') renderMemoPage();
 
 function connectFirebaseSync(forcePushAfterMerge) {
 var mySeq = ++fbConnectSeq;
+fbPushGen++;
+fbPushInFlight = false;
+fbLastPushError = '';
+if (fbPushRetryTimer) {
+clearTimeout(fbPushRetryTimer);
+fbPushRetryTimer = null;
+}
+fbPushRetryCount = 0;
 detachFirebaseListener();
 if (mnDeferredRetryTimer) {
 clearTimeout(mnDeferredRetryTimer);
@@ -8847,23 +8920,28 @@ return false;
 fbApp = getOrInitFirebaseApp(cfg);
 var docRef = fbApp.firestore().collection(FS_COLLECTION).doc(fbCurrentDocId);
 return docRef.get().then(function(initialDoc) {
-if (mySeq !== fbConnectSeq || isWiping || localPrefs.airplaneMode) return false;
+if (mySeq !== fbConnectSeq || isWiping || localPrefs.airplaneMode) return { attach: false, ok: false };
 if (!initialDoc.exists) {
 fbInitialSyncReady = true;
 runAutoFlushOnceAfterSync();
-return pushEncryptedToFirebase().then(function() { return true; });
+return pushEncryptedToFirebase().then(function(pushOk) {
+return { attach: true, ok: pushOk !== false };
+});
 }
-return applyRemoteEnvelopeSafely(initialDoc.data(), true).then(function() {
-if (mySeq !== fbConnectSeq || isWiping || localPrefs.airplaneMode) return false;
+return applyRemoteEnvelopeSafely(initialDoc.data(), true, { forcePush: !!forcePushAfterMerge }).then(function(applyRes) {
+if (mySeq !== fbConnectSeq || isWiping || localPrefs.airplaneMode) return { attach: false, ok: false };
 fbInitialSyncReady = true;
 runAutoFlushOnceAfterSync();
-if (forcePushAfterMerge && !isWiping) {
-return pushEncryptedToFirebase().then(function() { return true; });
-}
-return true;
+if (applyRes && applyRes.ok === false) return { attach: true, ok: false };
+if (forcePushAfterMerge && !isWiping && !(applyRes && applyRes.pushed)) {
+return pushEncryptedToFirebase().then(function(pushOk) {
+return { attach: true, ok: pushOk !== false };
 });
-}).then(function(ok) {
-if (!ok || mySeq !== fbConnectSeq || isWiping || localPrefs.airplaneMode) return false;
+}
+return { attach: true, ok: true };
+});
+}).then(function(stepRes) {
+if (!stepRes || !stepRes.attach || mySeq !== fbConnectSeq || isWiping || localPrefs.airplaneMode) return false;
 fbInitialSyncReady = true;
 var isFirstSnap = true;
 fbUnsubscribe = docRef.onSnapshot(function(doc) {
@@ -8878,45 +8956,76 @@ applyRemoteEnvelopeSafely(d, false);
 return;
 }
 }
+if (fbLastPushError) {
+setSyncStatus('error', fbLastPushError);
+} else {
 setSyncStatus('connected', '연결됨');
+}
 return;
 }
 if (!doc.exists) {
 pushEncryptedToFirebase();
-setSyncStatus('connected', '연결됨');
+if (!fbLastPushError) setSyncStatus('connected', '연결됨');
 return;
 }
 applyRemoteEnvelopeSafely(doc.data(), false);
-}, function() {
+}, function(err) {
 if (mySeq !== fbConnectSeq) return;
-setSyncStatus('error', '권한/네트워크 오류');
+var isQuota = err && (String(err.code || '').toLowerCase() === 'resource-exhausted' || String(err.message || '').toLowerCase().indexOf('quota') !== -1);
+if (isQuota) fbLastPushError = '서버 한도 초과';
+setSyncStatus('error', isQuota ? '서버 한도 초과' : '권한/네트워크 오류');
 });
-return true;
+return !!stepRes.ok;
 });
-}).catch(function() {
+}).catch(function(err) {
 if (mySeq !== fbConnectSeq) return false;
-setSyncStatus('error', '연결 실패');
+var isQuota = err && (String(err.code || '').toLowerCase() === 'resource-exhausted' || String(err.message || '').toLowerCase().indexOf('quota') !== -1);
+if (isQuota) fbLastPushError = '서버 한도 초과';
+setSyncStatus('error', isQuota ? '서버 한도 초과' : '연결 실패');
 runAutoFlushOnceAfterSync();
 return false;
 });
 }
 
+function schedulePushRetry(delayMs) {
+if (fbPushRetryTimer || localPrefs.airplaneMode || isWiping || !fbApp || !fbCurrentDocId) return;
+fbPushRetryTimer = setTimeout(function() {
+fbPushRetryTimer = null;
+if (!localPrefs.airplaneMode && !isWiping && hasLocalUnsyncedChanges && fbApp && fbCurrentDocId) {
+pushEncryptedToFirebase(0);
+}
+}, delayMs);
+}
+
 function pushEncryptedToFirebase(retryCount) {
 if (localPrefs.airplaneMode || isApplyingRemote || isWiping || !fbApp || !fbCurrentKeyObj || !fbCurrentDocId) {
-return Promise.resolve();
+return Promise.resolve(false);
 }
 if (mnDeferredRetryTimer) {
 fbPushQueued = true;
-return Promise.resolve();
+return Promise.resolve(true);
 }
 if (fbPushInFlight) {
 fbPushQueued = true;
-return Promise.resolve();
+return Promise.resolve(true);
+}
+if (fbPushRetryTimer) {
+clearTimeout(fbPushRetryTimer);
+fbPushRetryTimer = null;
 }
 fbPushInFlight = true;
+var myPushGen = ++fbPushGen;
 var attempt = retryCount || 0;
 var targetDocId = fbCurrentDocId;
-syncLocalStateDiffFromAppData(false);
+flushActiveTextareaToAppData(true);
+var diffNow = syncLocalStateDiffFromAppData(false, true);
+if (diffNow) {
+hasLocalUnsyncedChanges = true;
+idbSetMany({
+mn_app_data: appData,
+mn_sync_causal_meta: buildCausalMetaPayload()
+});
+}
 var payload = {
 syncFormat: 'causal-3way-v1',
 entries: mnLocalStateStore,
@@ -8924,35 +9033,56 @@ updatedAt: appData.updatedAt || Date.now()
 };
 var docRef = fbApp.firestore().collection(FS_COLLECTION).doc(targetDocId);
 var pushTs = getNextLogicalTimestamp();
+var pushedAtLogicalTs = mnHighestKnownTimestamp;
 
 return encryptObject(payload, fbCurrentKeyObj).then(function(env) {
-if (isWiping || targetDocId !== fbCurrentDocId) return null;
+if (isWiping || targetDocId !== fbCurrentDocId || myPushGen !== fbPushGen) return null;
 env.by = myDeviceId;
 env.ts = pushTs;
 return writeEnvelopeToFirestoreSafe(docRef, env);
 }).then(function(res) {
+if (myPushGen !== fbPushGen) return false;
 fbPushInFlight = false;
-if (!res || isWiping || targetDocId !== fbCurrentDocId) return;
+if (!res || isWiping || targetDocId !== fbCurrentDocId) return false;
 if (res.conflict && res.serverData) {
 return applyRemoteEnvelopeSafely(res.serverData, false, { skipPush: true }).then(function() {
-if (attempt < 3 && !isWiping && !localPrefs.airplaneMode && !mnDeferredRetryTimer && targetDocId === fbCurrentDocId) {
+if (attempt < 3 && !isWiping && !localPrefs.airplaneMode && !mnDeferredRetryTimer && targetDocId === fbCurrentDocId && myPushGen === fbPushGen) {
 return pushEncryptedToFirebase(attempt + 1);
 }
+return false;
 });
 }
 if (!res.conflict) {
 fbLastServerRev = res.rev;
 fbLastAppliedSig = myDeviceId + ':' + res.ts + ':' + res.rev;
-if (!fbPushQueued) hasLocalUnsyncedChanges = false;
+fbLastPushError = '';
+fbPushRetryCount = 0;
+var hasNewerEdits = (mnHighestKnownTimestamp > pushedAtLogicalTs) || !!saveDebounceTimer || !!syncPushTimer || fbPushQueued;
+if (!hasNewerEdits) {
+hasLocalUnsyncedChanges = false;
+} else if (!fbPushQueued && !syncPushTimer && !saveDebounceTimer) {
+fbPushQueued = true;
+}
 setSyncStatus('connected', '동기화됨');
 }
 if (fbPushQueued && !mnDeferredRetryTimer && targetDocId === fbCurrentDocId) {
 fbPushQueued = false;
 return pushEncryptedToFirebase(0);
 }
-}).catch(function() {
+return true;
+}).catch(function(err) {
+if (myPushGen === fbPushGen) {
 fbPushInFlight = false;
-setSyncStatus('error', '전송 실패');
+}
+hasLocalUnsyncedChanges = true;
+var errLabel = classifyPushError(err);
+fbLastPushError = errLabel;
+setSyncStatus('error', errLabel);
+if (fbPushRetryCount < 3 && errLabel !== '전송 실패 (한도 초과)' && errLabel !== '전송 실패 (chunks 권한)' && errLabel !== '전송 실패 (권한 오류)' && errLabel !== '전송 실패 (용량 초과)') {
+fbPushRetryCount++;
+schedulePushRetry(fbPushRetryCount * 2500);
+}
+return false;
 });
 }
 
@@ -9101,8 +9231,22 @@ if (localPrefs.airplaneMode) {
 showToast('비행기 모드 켜짐');
 return;
 }
-connectFirebaseSync(false).then(function(ok) {
-showToast(ok ? '동기화됨' : '연결 실패 (오프라인)');
+var flushed = flushActiveTextareaToAppData(true);
+if (saveDebounceTimer) {
+clearTimeout(saveDebounceTimer);
+saveDebounceTimer = null;
+flushed = true;
+}
+var diffChanged = syncLocalStateDiffFromAppData(false, true);
+if (flushed || diffChanged) {
+hasLocalUnsyncedChanges = true;
+idbSetMany({
+mn_app_data: appData,
+mn_sync_causal_meta: buildCausalMetaPayload()
+});
+}
+connectFirebaseSync(true).then(function(ok) {
+showToast(ok ? '동기화됨' : (fbLastPushError || '연결 실패 (오프라인)'));
 });
 }
 
@@ -10061,3 +10205,4 @@ navigator.serviceWorker.register('./sw.js').catch(function() {});
 </script>
 </body>
 </html>
+
