@@ -2949,7 +2949,7 @@ return true;
 return false;
 }
 
-function persistAppData(triggerSync) {
+function persistAppData(triggerSync, syncDelayMs) {
 if (!appInitialized) userEditedBeforeInit = true;
 if (saveDebounceTimer) {
 clearTimeout(saveDebounceTimer);
@@ -2969,7 +2969,7 @@ batch.mn_sync_causal_meta = buildCausalMetaPayload();
 }
 idbSetMany(batch);
 if (triggerSync !== false && (diffChanged || hasLocalUnsyncedChanges)) {
-scheduleSyncPush();
+scheduleSyncPush(syncDelayMs);
 }
 }
 
@@ -4919,7 +4919,7 @@ scheduleBottomBoxCollapseAfterBlur(liveBlkId, shell, ta);
 }
 if (!wasEditable && !ta._isDirty && !pendingBottomRenderAfterBlur) return;
 
-var hadEdit = !!ta._isDirty || !!saveDebounceTimer;
+var hadEdit = !!ta._isDirty || !!saveDebounceTimer || !!syncPushTimer;
 var pair = getLivePair();
 if (!pair) {
 pendingBottomRenderAfterBlur = false;
@@ -5175,7 +5175,7 @@ function debouncedSave() {
 if (!appInitialized) userEditedBeforeInit = true;
 if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
 saveDebounceTimer = setTimeout(function() {
-persistAppData(true);
+persistAppData(true, 3000);
 }, 320);
 }
 
@@ -5233,7 +5233,7 @@ midEditorEl.addEventListener('blur', function() {
 hideHlDeletePopup(true);
 syncFocusDimLater();
 var didChange = flushActiveTextareaToAppData(true);
-if (didChange || saveDebounceTimer) {
+if (didChange || saveDebounceTimer || syncPushTimer) {
 persistAppData(true);
 }
 });
@@ -9130,13 +9130,14 @@ return false;
 });
 }
 
-function scheduleSyncPush() {
+function scheduleSyncPush(delayMs) {
 if (localPrefs.airplaneMode || !fbApp || !fbInitialSyncReady) return;
+var wait = (typeof delayMs === 'number' && delayMs >= 0) ? delayMs : 600;
 if (syncPushTimer) clearTimeout(syncPushTimer);
 syncPushTimer = setTimeout(function() {
 syncPushTimer = null;
 pushEncryptedToFirebase();
-}, 600);
+}, wait);
 }
 
 function saveAndConnectFirebase() {
